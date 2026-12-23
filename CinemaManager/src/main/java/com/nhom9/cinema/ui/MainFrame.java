@@ -20,7 +20,6 @@ import java.awt.Color;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Font;
-import java.awt.GridBagLayout;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -32,7 +31,9 @@ import java.util.Map;
 public class MainFrame extends JFrame {
 
     // Khóa định danh cho từng màn hình trong CardLayout (dùng khi registerPanel / showCard)
-    public static final String CARD_MOVIES = "MOVIES_SHOWTIMES";
+    public static final String CARD_MOVIES = "MOVIES";
+    public static final String CARD_ROOMS = "ROOMS";
+    public static final String CARD_SHOWTIMES = "SHOWTIMES";
     public static final String CARD_TICKETING = "TICKETING";
     public static final String CARD_CUSTOMERS = "CUSTOMERS";
     public static final String CARD_REPORTS = "REPORTS";
@@ -53,6 +54,7 @@ public class MainFrame extends JFrame {
     private final JPanel contentPanel = new JPanel(cardLayout);
     private final Map<String, JButton> navButtons = new LinkedHashMap<>();
     private final Map<String, String> cardTitles = new LinkedHashMap<>();
+    private final Map<String, JPanel> registeredPanels = new LinkedHashMap<>();
 
     private JLabel headerTitleLabel;
     private JLabel userInfoLabel;
@@ -66,7 +68,9 @@ public class MainFrame extends JFrame {
         setLayout(new BorderLayout());
 
         // Khai báo tiêu đề hiển thị trên Top Header cho từng card
-        cardTitles.put(CARD_MOVIES, "Quản lý Phim, Phòng & Suất chiếu");
+        cardTitles.put(CARD_MOVIES, "Quản lý Phim");
+        cardTitles.put(CARD_ROOMS, "Quản lý Phòng chiếu");
+        cardTitles.put(CARD_SHOWTIMES, "Quản lý Suất chiếu");
         cardTitles.put(CARD_TICKETING, "Bán vé & Sơ đồ chọn ghế");
         cardTitles.put(CARD_CUSTOMERS, "Quản lý Khách hàng thành viên");
         cardTitles.put(CARD_REPORTS, "Thống kê Doanh thu");
@@ -81,7 +85,7 @@ public class MainFrame extends JFrame {
 
         contentPanel.setBackground(CONTENT_BG);
         contentPanel.setBorder(new EmptyBorder(16, 16, 16, 16));
-        initDefaultPlaceholders();
+        initPanels();
         rightWrapper.add(contentPanel, BorderLayout.CENTER);
 
         add(rightWrapper, BorderLayout.CENTER);
@@ -117,8 +121,12 @@ public class MainFrame extends JFrame {
         sidebar.add(subBrandLabel);
         sidebar.add(Box.createVerticalStrut(24));
 
-        // 4 nút chuyển màn hình phân hệ
-        addNavButton(sidebar, "Phim & Suất chiếu", CARD_MOVIES);
+        // 6 nút chuyển màn hình phân hệ
+        addNavButton(sidebar, "Quản lý Phim", CARD_MOVIES);
+        sidebar.add(Box.createVerticalStrut(8));
+        addNavButton(sidebar, "Phòng chiếu", CARD_ROOMS);
+        sidebar.add(Box.createVerticalStrut(8));
+        addNavButton(sidebar, "Suất chiếu", CARD_SHOWTIMES);
         sidebar.add(Box.createVerticalStrut(8));
         addNavButton(sidebar, "Bán vé & Ghế", CARD_TICKETING);
         sidebar.add(Box.createVerticalStrut(8));
@@ -171,7 +179,7 @@ public class MainFrame extends JFrame {
                 new EmptyBorder(0, 24, 0, 24)
         ));
 
-        headerTitleLabel = new JLabel("Quản lý Phim, Phòng & Suất chiếu");
+        headerTitleLabel = new JLabel("Quản lý Phim");
         headerTitleLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
         headerTitleLabel.setForeground(TEXT_PRIMARY);
 
@@ -185,76 +193,28 @@ public class MainFrame extends JFrame {
     }
 
     /**
-     * Khởi tạo 4 màn hình giữ chỗ (placeholder) cho các thành viên.
-     * Khi thành viên hoàn thiện JPanel thật ở JV-03, JV-04, JV-05, chỉ cần gọi registerPanel().
+     * Khởi tạo và gắn toàn bộ 6 panel giao diện phân hệ vào CardLayout.
      */
-    private void initDefaultPlaceholders() {
-        contentPanel.add(createPlaceholderPanel(
-                "Phân hệ Phim, Phòng chiếu & Suất chiếu",
-                "Quest JV-03 / JV-08 · Phụ trách: Triệu Khắc Nguyên",
-                "Thay thế panel này bằng: mainFrame.registerPanel(MainFrame.CARD_MOVIES, yourPanel);"
-        ), CARD_MOVIES);
-
-        contentPanel.add(createPlaceholderPanel(
-                "Phân hệ Bán vé & Sơ đồ chọn ghế",
-                "Quest JV-04 / JV-09 · Phụ trách: Lại Văn Lưỡng",
-                "Thay thế panel này bằng: mainFrame.registerPanel(MainFrame.CARD_TICKETING, yourPanel);"
-        ), CARD_TICKETING);
-
-        contentPanel.add(createPlaceholderPanel(
-                "Phân hệ Quản lý Khách hàng thành viên",
-                "Quest JV-05 / JV-10 · Phụ trách: Nguyễn Đức Tuấn",
-                "Thay thế panel này bằng: mainFrame.registerPanel(MainFrame.CARD_CUSTOMERS, yourPanel);"
-        ), CARD_CUSTOMERS);
-
-        contentPanel.add(createPlaceholderPanel(
-                "Phân hệ Thống kê Doanh thu",
-                "Quest JV-05 / JV-10 · Phụ trách: Nguyễn Đức Tuấn",
-                "Thay thế panel này bằng: mainFrame.registerPanel(MainFrame.CARD_REPORTS, yourPanel);"
-        ), CARD_REPORTS);
-    }
-
-    private JPanel createPlaceholderPanel(String title, String ownerNote, String devHint) {
-        JPanel wrapper = new JPanel(new GridBagLayout());
-        wrapper.setBackground(Color.WHITE);
-        wrapper.setBorder(BorderFactory.createLineBorder(BORDER_COLOR, 1));
-
-        JPanel box = new JPanel();
-        box.setOpaque(false);
-        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-
-        JLabel titleLbl = new JLabel(title);
-        titleLbl.setFont(new Font("Segoe UI", Font.BOLD, 22));
-        titleLbl.setForeground(TEXT_PRIMARY);
-        titleLbl.setAlignmentX(CENTER_ALIGNMENT);
-
-        JLabel ownerLbl = new JLabel(ownerNote);
-        ownerLbl.setFont(new Font("Segoe UI", Font.PLAIN, 15));
-        ownerLbl.setForeground(SIDEBAR_BTN_ACTIVE);
-        ownerLbl.setAlignmentX(CENTER_ALIGNMENT);
-
-        JLabel hintLbl = new JLabel(devHint);
-        hintLbl.setFont(new Font("Consolas", Font.PLAIN, 13));
-        hintLbl.setForeground(TEXT_SECONDARY);
-        hintLbl.setAlignmentX(CENTER_ALIGNMENT);
-
-        box.add(titleLbl);
-        box.add(Box.createVerticalStrut(10));
-        box.add(ownerLbl);
-        box.add(Box.createVerticalStrut(12));
-        box.add(hintLbl);
-
-        wrapper.add(box);
-        return wrapper;
+    private void initPanels() {
+        registerPanel(CARD_MOVIES, new MovieManagementPanel());
+        registerPanel(CARD_ROOMS, new RoomManagementPanel());
+        registerPanel(CARD_SHOWTIMES, new ShowtimeManagementPanel());
+        registerPanel(CARD_TICKETING, new TicketBookingPanel());
+        registerPanel(CARD_CUSTOMERS, new CustomerPanel());
+        registerPanel(CARD_REPORTS, new ReportPanel());
     }
 
     /**
-     * Cho phép các phân hệ lắp JPanel thật vào CardLayout thay cho màn hình giữ chỗ.
+     * Cho phép các phân hệ lắp JPanel thật vào CardLayout (tự gỡ panel cũ nếu trùng cardKey).
      *
      * @param cardKey Hằng số CARD_* của MainFrame
      * @param panel   JPanel giao diện phân hệ
      */
     public void registerPanel(String cardKey, JPanel panel) {
+        JPanel previous = registeredPanels.put(cardKey, panel);
+        if (previous != null) {
+            contentPanel.remove(previous);
+        }
         contentPanel.add(panel, cardKey);
         contentPanel.revalidate();
         contentPanel.repaint();
