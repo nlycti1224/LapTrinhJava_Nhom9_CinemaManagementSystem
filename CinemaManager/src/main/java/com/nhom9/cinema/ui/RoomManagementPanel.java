@@ -1,10 +1,10 @@
 package com.nhom9.cinema.ui;
 
+import com.nhom9.cinema.dao.RoomDAO;
+import com.nhom9.cinema.model.Room;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
 import javax.swing.JOptionPane;
-import javax.swing.RowFilter;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
@@ -13,23 +13,74 @@ import javax.swing.table.TableRowSorter;
  */
 public class RoomManagementPanel extends javax.swing.JPanel {
 
+    private final RoomDAO roomDAO = new RoomDAO();
     private DefaultTableModel tableModel;
     private TableRowSorter<DefaultTableModel> rowSorter;
-    private int nextId = 5;
 
     public RoomManagementPanel() {
         initComponents();
         tableModel = (DefaultTableModel) tblPhong.getModel();
         rowSorter = new TableRowSorter<>(tableModel);
         tblPhong.setRowSorter(rowSorter);
-        loadSampleData();
+        reloadData();
     }
 
-    private void loadSampleData() {
-        tableModel.addRow(new Object[]{"P01", "Phòng 01", "IMAX", 10, 14, 140, "Hoạt động"});
-        tableModel.addRow(new Object[]{"P02", "Phòng 02", "Standard", 8, 10, 80, "Hoạt động"});
-        tableModel.addRow(new Object[]{"P03", "Phòng 03", "Standard", 8, 12, 96, "Hoạt động"});
-        tableModel.addRow(new Object[]{"P04", "Phòng 04", "3D VIP", 8, 10, 80, "Hoạt động"});
+    public void reloadData() {
+        loadRooms(null);
+    }
+
+    private void loadRooms(String keyword) {
+        try {
+            List<Room> rooms = (keyword == null || keyword.trim().isEmpty())
+                    ? roomDAO.getAll()
+                    : roomDAO.search(keyword);
+            rowSorter.setRowFilter(null);
+            tableModel.setRowCount(0);
+            for (Room room : rooms) {
+                int[] dims = deriveDimensions(room.getTotalSeats());
+                tableModel.addRow(new Object[]{
+                    String.valueOf(room.getRoomId()),
+                    room.getRoomName(),
+                    "Standard",
+                    dims[0],
+                    dims[1],
+                    room.getTotalSeats(),
+                    "Hoạt động"
+                });
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể tải danh sách phòng chiếu từ SQL Server:\n" + ex.getMessage(),
+                    "Lỗi cơ sở dữ liệu",
+                    JOptionPane.ERROR_MESSAGE
+            );
+        }
+    }
+
+    private int[] deriveDimensions(int totalSeats) {
+        if (totalSeats <= 0) {
+            return new int[]{8, 10};
+        }
+        int bestRows = -1;
+        int bestCols = -1;
+        int sqrt = (int) Math.sqrt(totalSeats);
+        for (int r = sqrt; r >= 3; r--) {
+            if (totalSeats % r == 0) {
+                int c = totalSeats / r;
+                if (r <= 20 && c >= 4 && c <= 25) {
+                    bestRows = r;
+                    bestCols = c;
+                    break;
+                }
+            }
+        }
+        if (bestRows == -1) {
+            int cols = 10;
+            int rows = Math.max(3, Math.min(20, (int) Math.ceil(totalSeats / (double) cols)));
+            return new int[]{rows, cols};
+        }
+        return new int[]{bestRows, bestCols};
     }
 
     private void updateTotalSeats() {
@@ -292,17 +343,12 @@ public class RoomManagementPanel extends javax.swing.JPanel {
     }// </editor-fold>//GEN-END:initComponents
 
     private void btnTimKiemActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTimKiemActionPerformed
-        String keyword = txtTimKiem.getText().trim();
-        if (keyword.isEmpty()) {
-            rowSorter.setRowFilter(null);
-        } else {
-            rowSorter.setRowFilter(RowFilter.regexFilter("(?i)" + Pattern.quote(keyword)));
-        }
+        loadRooms(txtTimKiem.getText().trim());
     }//GEN-LAST:event_btnTimKiemActionPerformed
 
     private void btnTaiLaiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTaiLaiActionPerformed
         txtTimKiem.setText("");
-        rowSorter.setRowFilter(null);
+        loadRooms(null);
     }//GEN-LAST:event_btnTaiLaiActionPerformed
 
     private void spnSoGheStateChanged(javax.swing.event.ChangeEvent evt) {//GEN-FIRST:event_spnSoGheStateChanged
@@ -318,8 +364,10 @@ public class RoomManagementPanel extends javax.swing.JPanel {
         txtMaPhong.setText(String.valueOf(tableModel.getValueAt(modelRow, 0)));
         txtTenPhong.setText(String.valueOf(tableModel.getValueAt(modelRow, 1)));
         cboLoaiPhong.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 2)));
-        spnSoHang.setValue(Integer.parseInt(String.valueOf(tableModel.getValueAt(modelRow, 3))));
-        spnSoCot.setValue(Integer.parseInt(String.valueOf(tableModel.getValueAt(modelRow, 4))));
+        int rows = Math.max(3, Math.min(20, Integer.parseInt(String.valueOf(tableModel.getValueAt(modelRow, 3)))));
+        int cols = Math.max(4, Math.min(25, Integer.parseInt(String.valueOf(tableModel.getValueAt(modelRow, 4)))));
+        spnSoHang.setValue(rows);
+        spnSoCot.setValue(cols);
         updateTotalSeats();
         cboTrangThai.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 6)));
     }//GEN-LAST:event_tblPhongMouseClicked
@@ -327,47 +375,75 @@ public class RoomManagementPanel extends javax.swing.JPanel {
     private void btnThemActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnThemActionPerformed
         String tenPhong = txtTenPhong.getText().trim();
         if (tenPhong.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Vui lòng nhập Tên phòng chiếu!");
+            JOptionPane.showMessageDialog(this, "Vui lòng nhập Tên phòng chiếu!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int rows = (Integer) spnSoHang.getValue();
-        int cols = (Integer) spnSoCot.getValue();
-        String maPhong = String.format("P%02d", nextId++);
-        tableModel.addRow(new Object[]{
-            maPhong, tenPhong, cboLoaiPhong.getSelectedItem(),
-            rows, cols, rows * cols, cboTrangThai.getSelectedItem()
-        });
-        clearForm();
+        try {
+            int rows = (Integer) spnSoHang.getValue();
+            int cols = (Integer) spnSoCot.getValue();
+            Room room = new Room(0, tenPhong, rows * cols);
+            roomDAO.insertWithSeats(room, rows, cols);
+            loadRooms(txtTimKiem.getText().trim());
+            clearForm();
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Đã thêm phòng chiếu (ID: " + room.getRoomId() + ") và tự động tạo " + (rows * cols) + " ghế!"
+            );
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Thêm phòng thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
+        }
     }//GEN-LAST:event_btnThemActionPerformed
 
     private void btnSuaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnSuaActionPerformed
-        int viewRow = tblPhong.getSelectedRow();
-        if (viewRow < 0) {
-            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phòng trong bảng để cập nhật!");
+        String idText = txtMaPhong.getText().trim();
+        if (idText.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phòng trong bảng để cập nhật!", "Chưa chọn phòng", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int rows = (Integer) spnSoHang.getValue();
-        int cols = (Integer) spnSoCot.getValue();
-        int modelRow = tblPhong.convertRowIndexToModel(viewRow);
-        tableModel.setValueAt(txtTenPhong.getText().trim(), modelRow, 1);
-        tableModel.setValueAt(cboLoaiPhong.getSelectedItem(), modelRow, 2);
-        tableModel.setValueAt(rows, modelRow, 3);
-        tableModel.setValueAt(cols, modelRow, 4);
-        tableModel.setValueAt(rows * cols, modelRow, 5);
-        tableModel.setValueAt(cboTrangThai.getSelectedItem(), modelRow, 6);
+        String tenPhong = txtTenPhong.getText().trim();
+        if (tenPhong.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Tên phòng chiếu không được để trống!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            int roomId = Integer.parseInt(idText);
+            int rows = (Integer) spnSoHang.getValue();
+            int cols = (Integer) spnSoCot.getValue();
+            Room room = new Room(roomId, tenPhong, rows * cols);
+            if (roomDAO.update(room)) {
+                loadRooms(txtTimKiem.getText().trim());
+                JOptionPane.showMessageDialog(this, "Cập nhật phòng chiếu thành công!");
+            } else {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy phòng để cập nhật!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Cập nhật phòng thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
+        }
     }//GEN-LAST:event_btnSuaActionPerformed
 
     private void btnXoaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnXoaActionPerformed
-        int viewRow = tblPhong.getSelectedRow();
-        if (viewRow < 0) {
-            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phòng trong bảng để xóa!");
+        String idText = txtMaPhong.getText().trim();
+        if (idText.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phòng trong bảng để xóa!", "Chưa chọn phòng", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int modelRow = tblPhong.convertRowIndexToModel(viewRow);
-        int confirm = JOptionPane.showConfirmDialog(this, "Xác nhận xóa phòng đang chọn?", "Xóa phòng", JOptionPane.YES_NO_OPTION);
-        if (confirm == JOptionPane.YES_OPTION) {
-            tableModel.removeRow(modelRow);
-            clearForm();
+        int confirm = JOptionPane.showConfirmDialog(this, "Xác nhận xóa phòng đang chọn (và toàn bộ ghế của phòng)?", "Xóa phòng", JOptionPane.YES_NO_OPTION);
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            int roomId = Integer.parseInt(idText);
+            if (roomDAO.delete(roomId)) {
+                loadRooms(txtTimKiem.getText().trim());
+                clearForm();
+                JOptionPane.showMessageDialog(this, "Đã xóa phòng chiếu thành công!");
+            } else {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy phòng để xóa!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể xóa", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Xóa phòng thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
         }
     }//GEN-LAST:event_btnXoaActionPerformed
 

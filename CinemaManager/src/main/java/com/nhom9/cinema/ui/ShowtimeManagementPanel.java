@@ -1,12 +1,22 @@
 package com.nhom9.cinema.ui;
 
+import com.nhom9.cinema.dao.MovieDAO;
+import com.nhom9.cinema.dao.RoomDAO;
+import com.nhom9.cinema.dao.ShowtimeDAO;
+import com.nhom9.cinema.model.Movie;
+import com.nhom9.cinema.model.Room;
+import com.nhom9.cinema.model.Showtime;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Pattern;
 import javax.swing.JOptionPane;
-import javax.swing.RowFilter;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
@@ -16,35 +26,148 @@ import javax.swing.table.TableRowSorter;
 public class ShowtimeManagementPanel extends javax.swing.JPanel {
 
     private static final NumberFormat CURRENCY_FMT = NumberFormat.getInstance(new Locale("vi", "VN"));
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+
+    private final ShowtimeDAO showtimeDAO = new ShowtimeDAO();
+    private final MovieDAO movieDAO = new MovieDAO();
+    private final RoomDAO roomDAO = new RoomDAO();
+
+    private List<Movie> movieList = new ArrayList<>();
+    private List<Room> roomList = new ArrayList<>();
 
     private DefaultTableModel tableModel;
     private TableRowSorter<DefaultTableModel> rowSorter;
-    private int nextId = 7;
 
     public ShowtimeManagementPanel() {
         initComponents();
         tableModel = (DefaultTableModel) tblSuatChieu.getModel();
         rowSorter = new TableRowSorter<>(tableModel);
         tblSuatChieu.setRowSorter(rowSorter);
-        loadSampleData();
+        txtNgayChieu.setText(LocalDate.now().format(DATE_FMT));
+        reloadData();
     }
 
-    private void loadSampleData() {
-        tableModel.addRow(new Object[]{"SC-001", "Avatar: Dòng chảy của nước", "Phòng 01 (IMAX)", "14/12/2026", "09:00", formatPrice(120000), "Đang chiếu"});
-        tableModel.addRow(new Object[]{"SC-002", "Đất Rừng Phương Nam", "Phòng 02 (Standard)", "14/12/2026", "16:15", formatPrice(85000), "Sắp chiếu"});
-        tableModel.addRow(new Object[]{"SC-003", "Conan: Tàu Ngầm Sắt Màu Đen", "Phòng 04 (3D VIP)", "14/12/2026", "19:45", formatPrice(110000), "Sắp chiếu"});
-        tableModel.addRow(new Object[]{"SC-004", "Oppenheimer", "Phòng 01 (IMAX)", "14/12/2026", "21:00", formatPrice(140000), "Sắp chiếu"});
-        tableModel.addRow(new Object[]{"SC-005", "Avatar: Dòng chảy của nước", "Phòng 03 (Standard)", "14/12/2026", "13:30", formatPrice(85000), "Sắp chiếu"});
-        tableModel.addRow(new Object[]{"SC-006", "Conan: Tàu Ngầm Sắt Màu Đen", "Phòng 02 (Standard)", "14/12/2026", "10:30", formatPrice(75000), "Đã kết thúc"});
+    public void reloadData() {
+        loadDropdownData();
+        loadShowtimes(null, null, null, null);
     }
 
-    private String formatPrice(int price) {
-        return CURRENCY_FMT.format(price) + "đ";
+    private void loadDropdownData() {
+        try {
+            Object selMovie = cboPhim.getSelectedItem();
+            Object selFilterMovie = cboLocPhim.getSelectedItem();
+            Object selRoom = cboPhong.getSelectedItem();
+            Object selFilterRoom = cboLocPhong.getSelectedItem();
+
+            movieList = movieDAO.getAll();
+            roomList = roomDAO.getAll();
+
+            List<String> movieTitles = new ArrayList<>();
+            for (Movie movie : movieList) {
+                movieTitles.add(movie.getTitle());
+            }
+            List<String> roomNames = new ArrayList<>();
+            for (Room room : roomList) {
+                roomNames.add(room.getRoomName());
+            }
+            refreshDropdowns(movieTitles, roomNames);
+
+            if (selMovie != null) {
+                cboPhim.setSelectedItem(selMovie);
+            }
+            if (selFilterMovie != null) {
+                cboLocPhim.setSelectedItem(selFilterMovie);
+            }
+            if (selRoom != null) {
+                cboPhong.setSelectedItem(selRoom);
+            }
+            if (selFilterRoom != null) {
+                cboLocPhong.setSelectedItem(selFilterRoom);
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể tải danh sách phim/phòng từ SQL Server:\n" + ex.getMessage(),
+                    "Lỗi cơ sở dữ liệu",
+                    JOptionPane.ERROR_MESSAGE
+            );
+        }
+    }
+
+    private void loadShowtimes(LocalDate date, Integer movieId, Integer roomId, String keyword) {
+        try {
+            boolean hasFilter = date != null || movieId != null || roomId != null
+                    || (keyword != null && !keyword.trim().isEmpty());
+            List<Showtime> list = hasFilter
+                    ? showtimeDAO.search(date, movieId, roomId, keyword)
+                    : showtimeDAO.getAll();
+
+            rowSorter.setRowFilter(null);
+            tableModel.setRowCount(0);
+            for (Showtime s : list) {
+                LocalDateTime st = s.getStartTime();
+                String dateStr = st == null ? "" : st.toLocalDate().format(DATE_FMT);
+                String timeStr = st == null ? "" : st.toLocalTime().format(TIME_FMT);
+                String status = computeStatus(st, s.getMovieDurationMin());
+                tableModel.addRow(new Object[]{
+                    String.valueOf(s.getShowtimeId()),
+                    s.getMovieTitle() == null ? "" : s.getMovieTitle(),
+                    s.getRoomName() == null ? "" : s.getRoomName(),
+                    dateStr,
+                    timeStr,
+                    formatPrice(s.getTicketPrice()),
+                    status
+                });
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể tải danh sách suất chiếu từ SQL Server:\n" + ex.getMessage(),
+                    "Lỗi cơ sở dữ liệu",
+                    JOptionPane.ERROR_MESSAGE
+            );
+        }
+    }
+
+    private String computeStatus(LocalDateTime startTime, int durationMin) {
+        if (startTime == null) {
+            return "Sắp chiếu";
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime endTime = startTime.plusMinutes(Math.max(0, durationMin));
+        if (now.isBefore(startTime)) {
+            return "Sắp chiếu";
+        }
+        if (now.isAfter(endTime)) {
+            return "Đã kết thúc";
+        }
+        return "Đang chiếu";
+    }
+
+    private String formatPrice(BigDecimal price) {
+        if (price == null) {
+            return "0đ";
+        }
+        return CURRENCY_FMT.format(price.longValue()) + "đ";
     }
 
     private int parsePrice(String formatted) {
         String digits = formatted.replaceAll("[^0-9]", "");
         return digits.isEmpty() ? 120000 : Integer.parseInt(digits);
+    }
+
+    private LocalDateTime parseStartDateTime(String dateStr, String timeStr) {
+        if (dateStr.isEmpty() || timeStr.isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập Ngày chiếu (dd/MM/yyyy) và Giờ bắt đầu (HH:mm)!");
+        }
+        try {
+            LocalDate date = LocalDate.parse(dateStr, DATE_FMT);
+            LocalTime time = LocalTime.parse(timeStr, TIME_FMT);
+            return LocalDateTime.of(date, time);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("Định dạng ngày/giờ không hợp lệ! Dùng dd/MM/yyyy và HH:mm (VD: 25/12/2026 và 18:30).");
+        }
     }
 
     private void clearForm() {
@@ -55,7 +178,7 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         if (cboPhong.getItemCount() > 0) {
             cboPhong.setSelectedIndex(0);
         }
-        txtNgayChieu.setText("14/12/2026");
+        txtNgayChieu.setText(LocalDate.now().format(DATE_FMT));
         txtGioBatDau.setText("18:30");
         spnGiaVe.setValue(120000);
         cboTrangThai.setSelectedIndex(0);
@@ -343,37 +466,46 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
     }// </editor-fold>//GEN-END:initComponents
 
     private void btnLocActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnLocActionPerformed
-        List<RowFilter<Object, Object>> filters = new ArrayList<>();
-
+        LocalDate date = null;
         String ngay = txtLocNgay.getText().trim();
         if (!ngay.isEmpty()) {
-            filters.add(RowFilter.regexFilter("(?i)" + Pattern.quote(ngay), 3));
+            try {
+                date = LocalDate.parse(ngay, DATE_FMT);
+            } catch (DateTimeParseException ex) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Ngày lọc không hợp lệ! Vui lòng nhập theo định dạng dd/MM/yyyy.",
+                        "Dữ liệu không hợp lệ",
+                        JOptionPane.WARNING_MESSAGE
+                );
+                return;
+            }
         }
 
-        Object phim = cboLocPhim.getSelectedItem();
-        if (phim != null && !"Tất cả phim".equals(phim.toString())) {
-            filters.add(RowFilter.regexFilter("^" + Pattern.quote(phim.toString()) + "$", 1));
-        }
+        int movieFilterIdx = cboLocPhim.getSelectedIndex();
+        Integer movieId = (movieFilterIdx > 0 && movieFilterIdx - 1 < movieList.size())
+                ? movieList.get(movieFilterIdx - 1).getMovieId()
+                : null;
 
-        Object phong = cboLocPhong.getSelectedItem();
-        if (phong != null && !"Tất cả phòng".equals(phong.toString())) {
-            filters.add(RowFilter.regexFilter("^" + Pattern.quote(phong.toString()) + "$", 2));
-        }
+        int roomFilterIdx = cboLocPhong.getSelectedIndex();
+        Integer roomId = (roomFilterIdx > 0 && roomFilterIdx - 1 < roomList.size())
+                ? roomList.get(roomFilterIdx - 1).getRoomId()
+                : null;
 
         String keyword = txtTimKiem.getText().trim();
-        if (!keyword.isEmpty()) {
-            filters.add(RowFilter.regexFilter("(?i)" + Pattern.quote(keyword)));
-        }
-
-        rowSorter.setRowFilter(filters.isEmpty() ? null : RowFilter.andFilter(filters));
+        loadShowtimes(date, movieId, roomId, keyword);
     }//GEN-LAST:event_btnLocActionPerformed
 
     private void btnTaiLaiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTaiLaiActionPerformed
         txtLocNgay.setText("");
-        cboLocPhim.setSelectedIndex(0);
-        cboLocPhong.setSelectedIndex(0);
+        if (cboLocPhim.getItemCount() > 0) {
+            cboLocPhim.setSelectedIndex(0);
+        }
+        if (cboLocPhong.getItemCount() > 0) {
+            cboLocPhong.setSelectedIndex(0);
+        }
         txtTimKiem.setText("");
-        rowSorter.setRowFilter(null);
+        reloadData();
     }//GEN-LAST:event_btnTaiLaiActionPerformed
 
     private void tblSuatChieuMouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_tblSuatChieuMouseClicked
@@ -387,53 +519,98 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         cboPhong.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 2)));
         txtNgayChieu.setText(String.valueOf(tableModel.getValueAt(modelRow, 3)));
         txtGioBatDau.setText(String.valueOf(tableModel.getValueAt(modelRow, 4)));
-        spnGiaVe.setValue(parsePrice(String.valueOf(tableModel.getValueAt(modelRow, 5))));
+        int price = Math.max(30000, Math.min(500000, parsePrice(String.valueOf(tableModel.getValueAt(modelRow, 5)))));
+        spnGiaVe.setValue(price);
         cboTrangThai.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 6)));
     }//GEN-LAST:event_tblSuatChieuMouseClicked
 
     private void btnThemActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnThemActionPerformed
-        String ngay = txtNgayChieu.getText().trim();
-        String gio = txtGioBatDau.getText().trim();
-        if (ngay.isEmpty() || gio.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Vui lòng nhập Ngày chiếu và Giờ bắt đầu!");
+        int movieIdx = cboPhim.getSelectedIndex();
+        int roomIdx = cboPhong.getSelectedIndex();
+        if (movieIdx < 0 || movieIdx >= movieList.size() || roomIdx < 0 || roomIdx >= roomList.size()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn Phim và Phòng chiếu!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        String maSuat = String.format("SC-%03d", nextId++);
-        int giaVe = (Integer) spnGiaVe.getValue();
-        tableModel.addRow(new Object[]{
-            maSuat, cboPhim.getSelectedItem(), cboPhong.getSelectedItem(),
-            ngay, gio, formatPrice(giaVe), cboTrangThai.getSelectedItem()
-        });
-        clearForm();
+        try {
+            LocalDateTime startTime = parseStartDateTime(
+                    txtNgayChieu.getText().trim(),
+                    txtGioBatDau.getText().trim()
+            );
+            int movieId = movieList.get(movieIdx).getMovieId();
+            int roomId = roomList.get(roomIdx).getRoomId();
+            BigDecimal giaVe = BigDecimal.valueOf((Integer) spnGiaVe.getValue());
+
+            Showtime showtime = new Showtime(0, movieId, roomId, startTime, giaVe);
+            showtimeDAO.insert(showtime);
+            btnLocActionPerformed(null);
+            clearForm();
+            JOptionPane.showMessageDialog(this, "Đã thêm suất chiếu thành công (ID: " + showtime.getShowtimeId() + ")!");
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể thêm suất chiếu", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Thêm suất chiếu thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
+        }
     }//GEN-LAST:event_btnThemActionPerformed
 
     private void btnSuaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnSuaActionPerformed
-        int viewRow = tblSuatChieu.getSelectedRow();
-        if (viewRow < 0) {
-            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 suất chiếu trong bảng để cập nhật!");
+        String idText = txtMaSuat.getText().trim();
+        if (idText.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 suất chiếu trong bảng để cập nhật!", "Chưa chọn suất chiếu", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int modelRow = tblSuatChieu.convertRowIndexToModel(viewRow);
-        int giaVe = (Integer) spnGiaVe.getValue();
-        tableModel.setValueAt(cboPhim.getSelectedItem(), modelRow, 1);
-        tableModel.setValueAt(cboPhong.getSelectedItem(), modelRow, 2);
-        tableModel.setValueAt(txtNgayChieu.getText().trim(), modelRow, 3);
-        tableModel.setValueAt(txtGioBatDau.getText().trim(), modelRow, 4);
-        tableModel.setValueAt(formatPrice(giaVe), modelRow, 5);
-        tableModel.setValueAt(cboTrangThai.getSelectedItem(), modelRow, 6);
+        int movieIdx = cboPhim.getSelectedIndex();
+        int roomIdx = cboPhong.getSelectedIndex();
+        if (movieIdx < 0 || movieIdx >= movieList.size() || roomIdx < 0 || roomIdx >= roomList.size()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn Phim và Phòng chiếu!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            int showtimeId = Integer.parseInt(idText);
+            LocalDateTime startTime = parseStartDateTime(
+                    txtNgayChieu.getText().trim(),
+                    txtGioBatDau.getText().trim()
+            );
+            int movieId = movieList.get(movieIdx).getMovieId();
+            int roomId = roomList.get(roomIdx).getRoomId();
+            BigDecimal giaVe = BigDecimal.valueOf((Integer) spnGiaVe.getValue());
+
+            Showtime showtime = new Showtime(showtimeId, movieId, roomId, startTime, giaVe);
+            if (showtimeDAO.update(showtime)) {
+                btnLocActionPerformed(null);
+                JOptionPane.showMessageDialog(this, "Cập nhật suất chiếu thành công!");
+            } else {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy suất chiếu để cập nhật!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể cập nhật suất chiếu", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Cập nhật suất chiếu thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
+        }
     }//GEN-LAST:event_btnSuaActionPerformed
 
     private void btnXoaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnXoaActionPerformed
-        int viewRow = tblSuatChieu.getSelectedRow();
-        if (viewRow < 0) {
-            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 suất chiếu trong bảng để hủy!");
+        String idText = txtMaSuat.getText().trim();
+        if (idText.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 suất chiếu trong bảng để hủy!", "Chưa chọn suất chiếu", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int modelRow = tblSuatChieu.convertRowIndexToModel(viewRow);
         int confirm = JOptionPane.showConfirmDialog(this, "Xác nhận hủy suất chiếu đang chọn?", "Hủy suất chiếu", JOptionPane.YES_NO_OPTION);
-        if (confirm == JOptionPane.YES_OPTION) {
-            tableModel.removeRow(modelRow);
-            clearForm();
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            int showtimeId = Integer.parseInt(idText);
+            if (showtimeDAO.delete(showtimeId)) {
+                btnLocActionPerformed(null);
+                clearForm();
+                JOptionPane.showMessageDialog(this, "Đã hủy suất chiếu thành công!");
+            } else {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy suất chiếu để hủy!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể hủy suất chiếu", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Hủy suất chiếu thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
         }
     }//GEN-LAST:event_btnXoaActionPerformed
 

@@ -1,10 +1,13 @@
 package com.nhom9.cinema.ui;
 
+import com.nhom9.cinema.dao.MovieDAO;
+import com.nhom9.cinema.model.Movie;
+import java.math.BigDecimal;
+import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.regex.Pattern;
+import java.util.Locale;
 import javax.swing.JOptionPane;
-import javax.swing.RowFilter;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
@@ -13,23 +16,75 @@ import javax.swing.table.TableRowSorter;
  */
 public class MovieManagementPanel extends javax.swing.JPanel {
 
+    private static final NumberFormat CURRENCY_FMT = NumberFormat.getInstance(new Locale("vi", "VN"));
+
+    private final MovieDAO movieDAO = new MovieDAO();
     private DefaultTableModel tableModel;
     private TableRowSorter<DefaultTableModel> rowSorter;
-    private int nextId = 5;
 
     public MovieManagementPanel() {
         initComponents();
+        lblDaoDien.setText("Giá cơ bản");
+        tblPhim.getColumnModel().getColumn(4).setHeaderValue("Giá cơ bản (VNĐ)");
+        tblPhim.getTableHeader().repaint();
+        cboTheLoai.setEditable(true);
         tableModel = (DefaultTableModel) tblPhim.getModel();
         rowSorter = new TableRowSorter<>(tableModel);
         tblPhim.setRowSorter(rowSorter);
-        loadSampleData();
+        reloadData();
     }
 
-    private void loadSampleData() {
-        tableModel.addRow(new Object[]{"PH-001", "Avatar: Dòng chảy của nước", "Khoa học viễn tưởng", 192, "James Cameron", "Đang chiếu"});
-        tableModel.addRow(new Object[]{"PH-002", "Đất Rừng Phương Nam", "Tình cảm", 110, "Nguyễn Quang Dũng", "Đang chiếu"});
-        tableModel.addRow(new Object[]{"PH-003", "Conan: Tàu Ngầm Sắt Màu Đen", "Hoạt hình", 109, "Yuzuru Tachikawa", "Đang chiếu"});
-        tableModel.addRow(new Object[]{"PH-004", "Oppenheimer", "Hành động", 180, "Christopher Nolan", "Sắp chiếu"});
+    public void reloadData() {
+        loadMovies(null);
+    }
+
+    private void loadMovies(String keyword) {
+        try {
+            List<Movie> movies = (keyword == null || keyword.trim().isEmpty())
+                    ? movieDAO.getAll()
+                    : movieDAO.search(keyword);
+            rowSorter.setRowFilter(null);
+            tableModel.setRowCount(0);
+            for (Movie movie : movies) {
+                tableModel.addRow(new Object[]{
+                    String.valueOf(movie.getMovieId()),
+                    movie.getTitle(),
+                    movie.getGenre() == null ? "" : movie.getGenre(),
+                    movie.getDurationMin(),
+                    formatPrice(movie.getBasePrice()),
+                    movie.getStatus()
+                });
+            }
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể tải danh sách phim từ SQL Server:\n" + ex.getMessage(),
+                    "Lỗi cơ sở dữ liệu",
+                    JOptionPane.ERROR_MESSAGE
+            );
+        }
+    }
+
+    private String formatPrice(BigDecimal price) {
+        if (price == null) {
+            return "0đ";
+        }
+        return CURRENCY_FMT.format(price.longValue()) + "đ";
+    }
+
+    private BigDecimal parsePrice(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            return new BigDecimal("80000");
+        }
+        String digits = raw.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) {
+            throw new IllegalArgumentException("Giá cơ bản không hợp lệ! Vui lòng nhập số (VD: 80000).");
+        }
+        BigDecimal value = new BigDecimal(digits);
+        if (value.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Giá cơ bản phải lớn hơn 0!");
+        }
+        return value;
     }
 
     private void clearForm() {
@@ -37,7 +92,7 @@ public class MovieManagementPanel extends javax.swing.JPanel {
         txtTenPhim.setText("");
         cboTheLoai.setSelectedIndex(0);
         spnThoiLuong.setValue(120);
-        txtDaoDien.setText("");
+        txtDaoDien.setText("80000");
         cboTrangThai.setSelectedIndex(0);
         tblPhim.clearSelection();
     }
@@ -262,17 +317,12 @@ public class MovieManagementPanel extends javax.swing.JPanel {
     }// </editor-fold>//GEN-END:initComponents
 
     private void btnTimKiemActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTimKiemActionPerformed
-        String keyword = txtTimKiem.getText().trim();
-        if (keyword.isEmpty()) {
-            rowSorter.setRowFilter(null);
-        } else {
-            rowSorter.setRowFilter(RowFilter.regexFilter("(?i)" + Pattern.quote(keyword)));
-        }
+        loadMovies(txtTimKiem.getText().trim());
     }//GEN-LAST:event_btnTimKiemActionPerformed
 
     private void btnTaiLaiActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTaiLaiActionPerformed
         txtTimKiem.setText("");
-        rowSorter.setRowFilter(null);
+        loadMovies(null);
     }//GEN-LAST:event_btnTaiLaiActionPerformed
 
     private void tblPhimMouseClicked(java.awt.event.MouseEvent evt) {//GEN-FIRST:event_tblPhimMouseClicked
@@ -285,50 +335,92 @@ public class MovieManagementPanel extends javax.swing.JPanel {
         txtTenPhim.setText(String.valueOf(tableModel.getValueAt(modelRow, 1)));
         cboTheLoai.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 2)));
         spnThoiLuong.setValue(Integer.parseInt(String.valueOf(tableModel.getValueAt(modelRow, 3))));
-        txtDaoDien.setText(String.valueOf(tableModel.getValueAt(modelRow, 4)));
+        String priceDigits = String.valueOf(tableModel.getValueAt(modelRow, 4)).replaceAll("[^0-9]", "");
+        txtDaoDien.setText(priceDigits.isEmpty() ? "80000" : priceDigits);
         cboTrangThai.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 5)));
     }//GEN-LAST:event_tblPhimMouseClicked
 
     private void btnThemActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnThemActionPerformed
         String tenPhim = txtTenPhim.getText().trim();
-        String daoDien = txtDaoDien.getText().trim();
-        if (tenPhim.isEmpty() || daoDien.isEmpty()) {
-            JOptionPane.showMessageDialog(this, "Vui lòng nhập Tên phim và Đạo diễn!");
+        if (tenPhim.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng nhập Tên phim!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        String maPhim = String.format("PH-%03d", nextId++);
-        tableModel.addRow(new Object[]{
-            maPhim, tenPhim, cboTheLoai.getSelectedItem(),
-            spnThoiLuong.getValue(), daoDien, cboTrangThai.getSelectedItem()
-        });
-        clearForm();
+        try {
+            Object genreObj = cboTheLoai.getSelectedItem();
+            String theLoai = genreObj == null ? "" : genreObj.toString().trim();
+            int thoiLuong = (Integer) spnThoiLuong.getValue();
+            BigDecimal giaCoBan = parsePrice(txtDaoDien.getText().trim());
+            String trangThai = String.valueOf(cboTrangThai.getSelectedItem());
+
+            Movie movie = new Movie(0, tenPhim, theLoai, thoiLuong, giaCoBan, trangThai);
+            movieDAO.insert(movie);
+            loadMovies(txtTimKiem.getText().trim());
+            clearForm();
+            JOptionPane.showMessageDialog(this, "Đã thêm phim mới thành công (ID: " + movie.getMovieId() + ")!");
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Dữ liệu không hợp lệ", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Thêm phim thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
+        }
     }//GEN-LAST:event_btnThemActionPerformed
 
     private void btnSuaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnSuaActionPerformed
-        int viewRow = tblPhim.getSelectedRow();
-        if (viewRow < 0) {
-            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phim trong bảng để cập nhật!");
+        String idText = txtMaPhim.getText().trim();
+        if (idText.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phim trong bảng để cập nhật!", "Chưa chọn phim", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int modelRow = tblPhim.convertRowIndexToModel(viewRow);
-        tableModel.setValueAt(txtTenPhim.getText().trim(), modelRow, 1);
-        tableModel.setValueAt(cboTheLoai.getSelectedItem(), modelRow, 2);
-        tableModel.setValueAt(spnThoiLuong.getValue(), modelRow, 3);
-        tableModel.setValueAt(txtDaoDien.getText().trim(), modelRow, 4);
-        tableModel.setValueAt(cboTrangThai.getSelectedItem(), modelRow, 5);
+        String tenPhim = txtTenPhim.getText().trim();
+        if (tenPhim.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Tên phim không được để trống!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        try {
+            int movieId = Integer.parseInt(idText);
+            Object genreObj = cboTheLoai.getSelectedItem();
+            String theLoai = genreObj == null ? "" : genreObj.toString().trim();
+            int thoiLuong = (Integer) spnThoiLuong.getValue();
+            BigDecimal giaCoBan = parsePrice(txtDaoDien.getText().trim());
+            String trangThai = String.valueOf(cboTrangThai.getSelectedItem());
+
+            Movie movie = new Movie(movieId, tenPhim, theLoai, thoiLuong, giaCoBan, trangThai);
+            if (movieDAO.update(movie)) {
+                loadMovies(txtTimKiem.getText().trim());
+                JOptionPane.showMessageDialog(this, "Cập nhật phim thành công!");
+            } else {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy phim để cập nhật!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IllegalArgumentException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Dữ liệu không hợp lệ", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Cập nhật phim thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
+        }
     }//GEN-LAST:event_btnSuaActionPerformed
 
     private void btnXoaActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnXoaActionPerformed
-        int viewRow = tblPhim.getSelectedRow();
-        if (viewRow < 0) {
-            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phim trong bảng để xóa!");
+        String idText = txtMaPhim.getText().trim();
+        if (idText.isEmpty()) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn 1 phim trong bảng để xóa!", "Chưa chọn phim", JOptionPane.WARNING_MESSAGE);
             return;
         }
-        int modelRow = tblPhim.convertRowIndexToModel(viewRow);
         int confirm = JOptionPane.showConfirmDialog(this, "Xác nhận xóa phim đang chọn?", "Xóa phim", JOptionPane.YES_NO_OPTION);
-        if (confirm == JOptionPane.YES_OPTION) {
-            tableModel.removeRow(modelRow);
-            clearForm();
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+        try {
+            int movieId = Integer.parseInt(idText);
+            if (movieDAO.delete(movieId)) {
+                loadMovies(txtTimKiem.getText().trim());
+                clearForm();
+                JOptionPane.showMessageDialog(this, "Đã xóa phim thành công!");
+            } else {
+                JOptionPane.showMessageDialog(this, "Không tìm thấy phim để xóa!", "Thông báo", JOptionPane.WARNING_MESSAGE);
+            }
+        } catch (IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể xóa", JOptionPane.WARNING_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Xóa phim thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
         }
     }//GEN-LAST:event_btnXoaActionPerformed
 

@@ -10,6 +10,11 @@ public class Showtime {
     private LocalDateTime startTime;
     private BigDecimal ticketPrice;
 
+    // Thuộc tính hiển thị bổ sung khi JOIN với bảng Movies & Rooms
+    private String movieTitle;
+    private String roomName;
+    private int movieDurationMin;
+
     public Showtime() {}
 
     public Showtime(int showtimeId, int movieId, int roomId, LocalDateTime startTime, BigDecimal ticketPrice) {
@@ -34,6 +39,15 @@ public class Showtime {
 
     public BigDecimal getTicketPrice() { return ticketPrice; }
     public void setTicketPrice(BigDecimal ticketPrice) { this.ticketPrice = ticketPrice; }
+
+    public String getMovieTitle() { return movieTitle; }
+    public void setMovieTitle(String movieTitle) { this.movieTitle = movieTitle; }
+
+    public String getRoomName() { return roomName; }
+    public void setRoomName(String roomName) { this.roomName = roomName; }
+
+    public int getMovieDurationMin() { return movieDurationMin; }
+    public void setMovieDurationMin(int movieDurationMin) { this.movieDurationMin = movieDurationMin; }
 
     @Override
     public String toString() {

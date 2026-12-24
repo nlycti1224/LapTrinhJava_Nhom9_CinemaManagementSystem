@@ -58,6 +58,9 @@ public class MainFrame extends JFrame {
 
     private JLabel headerTitleLabel;
     private JLabel userInfoLabel;
+    private MovieManagementPanel moviePanel;
+    private RoomManagementPanel roomPanel;
+    private ShowtimeManagementPanel showtimePanel;
 
     public MainFrame() {
         setTitle("CinemaManager - Hệ thống Quản lý Rạp chiếu phim (Nhóm 9)");
@@ -196,9 +199,12 @@ public class MainFrame extends JFrame {
      * Khởi tạo và gắn toàn bộ 6 panel giao diện phân hệ vào CardLayout.
      */
     private void initPanels() {
-        registerPanel(CARD_MOVIES, new MovieManagementPanel());
-        registerPanel(CARD_ROOMS, new RoomManagementPanel());
-        registerPanel(CARD_SHOWTIMES, new ShowtimeManagementPanel());
+        moviePanel = new MovieManagementPanel();
+        roomPanel = new RoomManagementPanel();
+        showtimePanel = new ShowtimeManagementPanel();
+        registerPanel(CARD_MOVIES, moviePanel);
+        registerPanel(CARD_ROOMS, roomPanel);
+        registerPanel(CARD_SHOWTIMES, showtimePanel);
         registerPanel(CARD_TICKETING, new TicketBookingPanel());
         registerPanel(CARD_CUSTOMERS, new CustomerPanel());
         registerPanel(CARD_REPORTS, new ReportPanel());
@@ -232,6 +238,10 @@ public class MainFrame extends JFrame {
         for (Map.Entry<String, JButton> entry : navButtons.entrySet()) {
             boolean active = entry.getKey().equals(cardKey);
             entry.getValue().setBackground(active ? SIDEBAR_BTN_ACTIVE : SIDEBAR_BTN_BG);
+        }
+
+        if (CARD_SHOWTIMES.equals(cardKey) && showtimePanel != null) {
+            showtimePanel.reloadData();
         }
     }
 
