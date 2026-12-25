@@ -1,14 +1,22 @@
 package com.nhom9.cinema.ui;
 
 import com.formdev.flatlaf.FlatLightLaf;
+import com.nhom9.cinema.dao.SeatDAO;
+import com.nhom9.cinema.dao.ShowtimeDAO;
+import com.nhom9.cinema.dao.TicketDAO;
+import com.nhom9.cinema.model.Customer;
+import com.nhom9.cinema.model.Seat;
+import com.nhom9.cinema.model.Showtime;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -23,6 +31,7 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.Color;
+import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
@@ -31,11 +40,12 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
 import java.awt.Insets;
-import java.awt.event.ActionListener;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.HashSet;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,18 +53,19 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Màn hình Bán vé & Sơ đồ chọn ghế (Quest JV-04 - Lại Văn Lưỡng).
- * Thiết kế theo bố cục 2 phần: Trái 65% (Sơ đồ màn chiếu + lưới ghế 5x5 A1..E5),
- * Phải 35% (Thông tin khách hàng + xem trước Hóa đơn + nút thao tác).
- * Sẵn sàng nhúng vào MainFrame qua MainFrame.CARD_TICKETING.
+ * Màn hình Bán vé & Sơ đồ chọn ghế (Quest JV-04 & JV-09 - Lại Văn Lưỡng).
+ * Kết nối SQL Server qua ShowtimeDAO, SeatDAO và TicketDAO:
+ * - Chọn suất chiếu thật từ SQL -> tự động tải danh sách ghế theo phòng & tô đỏ ghế đã bán.
+ * - Click chọn nhiều ghế -> tự động tính tổng tiền (bao gồm phụ thu ghế VIP nếu có).
+ * - Thanh toán -> lưu vé vào bảng Tickets bằng Transaction, cộng điểm khách hàng thành viên,
+ *   xuất hóa đơn hoàn chỉnh và reload lại sơ đồ ghế ngay lập tức.
  */
 public class TicketBookingPanel extends JPanel {
 
-    private static final int ROWS = 5;
-    private static final int COLS = 5;
-    private static final long TICKET_PRICE = 75_000L;
+    private static final int GRID_COLUMNS = 5;
+    private static final int POINTS_PER_TICKET = 10;
 
-    // Bảng màu đồng bộ với MainFrame và 3 trạng thái ghế theo yêu cầu JV-04
+    // Bảng màu đồng bộ với MainFrame và 3 trạng thái ghế
     private static final Color BG_MAIN = new Color(0xF8, 0xFA, 0xFC);
     private static final Color CARD_BG = Color.WHITE;
     private static final Color BORDER_COLOR = new Color(0xE2, 0xE8, 0xF0);
@@ -62,48 +73,55 @@ public class TicketBookingPanel extends JPanel {
     private static final Color TEXT_SECONDARY = new Color(0x47, 0x55, 0x69);
 
     private static final Color SEAT_AVAILABLE_BG = new Color(0xE2, 0xE8, 0xF0); // Xám nhạt
+    private static final Color SEAT_VIP_BG = new Color(0xFE, 0xF3, 0xC7);       // Vàng nhạt (ghế VIP)
     private static final Color SEAT_SELECTED_BG = new Color(0x14, 0xB8, 0xA6);  // Xanh ngọc
     private static final Color SEAT_SOLD_BG = new Color(0xEF, 0x44, 0x44);      // Đỏ
 
     private static final Color PRIMARY_BTN_BG = new Color(0x25, 0x63, 0xEB);
     private static final Color SCREEN_BAR_BG = new Color(0x1E, 0x29, 0x3B);
 
-    // Dữ liệu giả lập Phim & Suất chiếu để test UI độc lập
-    private static final String[] SAMPLE_MOVIES = {
-            "Lật Mặt 8: Vòng Tay Nắng",
-            "Avengers: Doomsday",
-            "Doraemon: Bản Giao Hưởng Địa Cầu",
-            "Mai (2024)"
-    };
+    private static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
 
-    private static final String[] SAMPLE_SHOWTIMES = {
-            "09:30 - Phòng 01 (2D)",
-            "13:45 - Phòng 02 (2D)",
-            "18:15 - Phòng 03 (IMAX)",
-            "21:00 - Phòng 01 (2D)"
-    };
-
-    // Danh sách ghế giả lập đã bán sẵn theo yêu cầu JV-04: B2, B3, C4
-    private static final Set<String> INITIAL_SOLD_SEATS = new HashSet<>(Arrays.asList("B2", "B3", "C4"));
-
-    private final Map<String, JToggleButton> seatButtons = new LinkedHashMap<>();
-    private final Set<String> soldSeats = new HashSet<>(INITIAL_SOLD_SEATS);
+    private final ShowtimeDAO showtimeDAO;
+    private final SeatDAO seatDAO;
+    private final TicketDAO ticketDAO;
     private final NumberFormat currencyFormat = NumberFormat.getInstance(Locale.forLanguageTag("vi-VN"));
 
-    private JComboBox<String> movieComboBox;
-    private JComboBox<String> showtimeComboBox;
+    // Ánh xạ SeatID -> nút ghế & Seat model tương ứng cho suất chiếu đang chọn
+    private final Map<Integer, JToggleButton> seatButtons = new LinkedHashMap<>();
+    private final Map<Integer, Seat> seatModels = new LinkedHashMap<>();
+    private Set<Integer> bookedSeatIds = Collections.emptySet();
+
+    // Mặc định UserID = 1 (admin) khi chạy độc lập trước khi tích hợp LoginFrame (JV-07)
+    private int currentUserId = 1;
+    private Customer currentCustomer = null;
+    private boolean isShowingReceipt = false;
+
+    private JComboBox<Showtime> showtimeComboBox;
+    private JButton refreshButton;
+    private JPanel seatGridPanel;
     private JTextField phoneField;
+    private JButton findCustomerButton;
+    private JLabel customerStatusLabel;
     private JTextArea invoiceArea;
     private JLabel selectedSummaryLabel;
     private JButton payButton;
     private JButton clearButton;
 
     public TicketBookingPanel() {
+        this(new ShowtimeDAO(), new SeatDAO(), new TicketDAO());
+    }
+
+    public TicketBookingPanel(ShowtimeDAO showtimeDAO, SeatDAO seatDAO, TicketDAO ticketDAO) {
+        this.showtimeDAO = showtimeDAO;
+        this.seatDAO = seatDAO;
+        this.ticketDAO = ticketDAO;
+
         setLayout(new BorderLayout(0, 14));
         setBackground(BG_MAIN);
         setBorder(new EmptyBorder(4, 4, 4, 4));
 
-        // 1. Thanh chọn Phim & Suất chiếu ở trên cùng
+        // 1. Thanh chọn Suất chiếu từ SQL ở trên cùng
         add(createTopFilterBar(), BorderLayout.NORTH);
 
         // 2. Khu vực chính chia 2 phần: Trái 65% - Phải 35%
@@ -129,50 +147,117 @@ public class TicketBookingPanel extends JPanel {
 
         add(bodyPanel, BorderLayout.CENTER);
 
-        // Cập nhật bản xem trước hóa đơn ngay khi mở màn hình
-        updateInvoicePreview();
+        // Tải dữ liệu suất chiếu & sơ đồ ghế thật từ SQL Server
+        reloadData();
     }
 
     /**
-     * Thanh chọn Phim và Suất chiếu ở trên cùng.
+     * Cho phép MainFrame / LoginFrame truyền vào UserID nhân viên đang đăng nhập.
      */
+    public void setCurrentUserId(int currentUserId) {
+        this.currentUserId = currentUserId;
+    }
+
+    /**
+     * Tải lại toàn bộ danh sách suất chiếu và sơ đồ ghế của suất chiếu đang chọn.
+     */
+    public void reloadData() {
+        Showtime previouslySelected = (Showtime) showtimeComboBox.getSelectedItem();
+        Integer previousId = (previouslySelected != null) ? previouslySelected.getShowtimeId() : null;
+
+        try {
+            List<Showtime> showtimes = showtimeDAO.getAll();
+            showtimeComboBox.removeAllItems();
+            for (Showtime s : showtimes) {
+                showtimeComboBox.addItem(s);
+            }
+
+            if (showtimes.isEmpty()) {
+                clearSeatGridWithMessage("Chưa có suất chiếu nào trong CSDL.");
+                invoiceArea.setText("Chưa có dữ liệu suất chiếu từ SQL Server.");
+                selectedSummaryLabel.setText("Không có suất chiếu");
+                return;
+            }
+
+            if (previousId != null) {
+                for (int i = 0; i < showtimes.size(); i++) {
+                    if (showtimes.get(i).getShowtimeId() == previousId) {
+                        showtimeComboBox.setSelectedIndex(i);
+                        break;
+                    }
+                }
+            }
+
+            isShowingReceipt = false;
+            loadSeatsForSelectedShowtime(true);
+        } catch (Exception ex) {
+            clearSeatGridWithMessage("Không thể kết nối SQL Server để tải suất chiếu.");
+            invoiceArea.setText("Lỗi tải dữ liệu SQL Server:\n" + ex.getMessage());
+            selectedSummaryLabel.setText("Lỗi kết nối CSDL");
+        }
+    }
+
     private JPanel createTopFilterBar() {
-        JPanel bar = new JPanel(new FlowLayout(FlowLayout.LEFT, 16, 12));
+        JPanel bar = new JPanel(new BorderLayout(12, 0));
         bar.setBackground(CARD_BG);
-        bar.setBorder(BorderFactory.createLineBorder(BORDER_COLOR, 1));
+        bar.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER_COLOR, 1),
+                new EmptyBorder(10, 16, 10, 16)
+        ));
 
-        JLabel movieLabel = new JLabel("Chọn Phim:");
-        movieLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
-        movieLabel.setForeground(TEXT_PRIMARY);
+        JPanel leftControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        leftControls.setOpaque(false);
 
-        movieComboBox = new JComboBox<>(SAMPLE_MOVIES);
-        movieComboBox.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        movieComboBox.setPreferredSize(new Dimension(260, 34));
-
-        JLabel showtimeLabel = new JLabel("Suất chiếu:");
+        JLabel showtimeLabel = new JLabel("Chọn Suất chiếu:");
         showtimeLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
         showtimeLabel.setForeground(TEXT_PRIMARY);
 
-        showtimeComboBox = new JComboBox<>(SAMPLE_SHOWTIMES);
+        showtimeComboBox = new JComboBox<>();
         showtimeComboBox.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        showtimeComboBox.setPreferredSize(new Dimension(220, 34));
+        showtimeComboBox.setPreferredSize(new Dimension(520, 36));
+        showtimeComboBox.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                                                          boolean isSelected, boolean cellHasFocus) {
+                super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
+                if (value instanceof Showtime s) {
+                    String timeStr = (s.getStartTime() != null) ? s.getStartTime().format(TIME_FORMATTER) : "";
+                    String priceStr = (s.getTicketPrice() != null)
+                            ? currencyFormat.format(s.getTicketPrice()) + " đ"
+                            : "0 đ";
+                    setText(String.format("#%d | %s · %s · %s (%s)",
+                            s.getShowtimeId(),
+                            s.getMovieTitle(),
+                            timeStr,
+                            s.getRoomName(),
+                            priceStr));
+                }
+                return this;
+            }
+        });
 
-        ActionListener filterListener = e -> updateInvoicePreview();
-        movieComboBox.addActionListener(filterListener);
-        showtimeComboBox.addActionListener(filterListener);
+        showtimeComboBox.addActionListener(e -> {
+            if (showtimeComboBox.getSelectedItem() != null) {
+                isShowingReceipt = false;
+                loadSeatsForSelectedShowtime(true);
+            }
+        });
 
-        bar.add(movieLabel);
-        bar.add(movieComboBox);
-        bar.add(Box.createHorizontalStrut(8));
-        bar.add(showtimeLabel);
-        bar.add(showtimeComboBox);
+        leftControls.add(showtimeLabel);
+        leftControls.add(showtimeComboBox);
+
+        refreshButton = new JButton("Làm mới SQL");
+        refreshButton.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        refreshButton.setPreferredSize(new Dimension(130, 36));
+        refreshButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        refreshButton.addActionListener(e -> reloadData());
+
+        bar.add(leftControls, BorderLayout.CENTER);
+        bar.add(refreshButton, BorderLayout.EAST);
 
         return bar;
     }
 
-    /**
-     * Khung bên trái (65%): Thanh MÀN HÌNH CHIẾU, lưới ghế 5x5 (A1..E5) và chú thích màu.
-     */
     private JPanel createSeatMapCard() {
         JPanel card = new JPanel(new BorderLayout(0, 16));
         card.setBackground(CARD_BG);
@@ -181,7 +266,6 @@ public class TicketBookingPanel extends JPanel {
                 new EmptyBorder(18, 22, 18, 22)
         ));
 
-        // Thanh ngang MÀN HÌNH CHIẾU
         JPanel screenBar = new JPanel(new BorderLayout());
         screenBar.setBackground(SCREEN_BAR_BG);
         screenBar.setPreferredSize(new Dimension(0, 38));
@@ -194,50 +278,96 @@ public class TicketBookingPanel extends JPanel {
 
         card.add(screenBar, BorderLayout.NORTH);
 
-        // Lưới ghế 5x5: A1..E5
-        JPanel seatGrid = new JPanel(new GridLayout(ROWS, COLS, 12, 12));
-        seatGrid.setOpaque(false);
-        seatGrid.setBorder(new EmptyBorder(8, 16, 8, 16));
+        seatGridPanel = new JPanel(new GridLayout(0, GRID_COLUMNS, 12, 12));
+        seatGridPanel.setOpaque(false);
+        seatGridPanel.setBorder(new EmptyBorder(8, 16, 8, 16));
+        card.add(seatGridPanel, BorderLayout.CENTER);
 
-        for (int r = 0; r < ROWS; r++) {
-            char rowChar = (char) ('A' + r);
-            for (int c = 1; c <= COLS; c++) {
-                String seatCode = rowChar + String.valueOf(c);
-                JToggleButton seatBtn = createSeatButton(seatCode);
-                seatButtons.put(seatCode, seatBtn);
-                seatGrid.add(seatBtn);
-            }
-        }
-
-        card.add(seatGrid, BorderLayout.CENTER);
-
-        // Chú thích màu ghế ở dưới cùng
         card.add(createLegendPanel(), BorderLayout.SOUTH);
-
         return card;
     }
 
-    private JToggleButton createSeatButton(String seatCode) {
-        JToggleButton btn = new JToggleButton(seatCode);
-        btn.setFont(new Font("Segoe UI", Font.BOLD, 14));
+    private void clearSeatGridWithMessage(String message) {
+        seatButtons.clear();
+        seatModels.clear();
+        seatGridPanel.removeAll();
+        seatGridPanel.setLayout(new BorderLayout());
+        JLabel emptyLabel = new JLabel(message, SwingConstants.CENTER);
+        emptyLabel.setFont(new Font("Segoe UI", Font.ITALIC, 14));
+        emptyLabel.setForeground(TEXT_SECONDARY);
+        seatGridPanel.add(emptyLabel, BorderLayout.CENTER);
+        seatGridPanel.revalidate();
+        seatGridPanel.repaint();
+    }
+
+    /**
+     * Tải danh sách ghế của phòng và tập ghế đã bán cho suất chiếu hiện tại từ SQL Server.
+     */
+    private void loadSeatsForSelectedShowtime(boolean refreshPreview) {
+        Showtime selectedShowtime = (Showtime) showtimeComboBox.getSelectedItem();
+        if (selectedShowtime == null) {
+            return;
+        }
+
+        try {
+            List<Seat> seats = seatDAO.getSeatsByRoom(selectedShowtime.getRoomId());
+            bookedSeatIds = seatDAO.getBookedSeatIds(selectedShowtime.getShowtimeId());
+
+            seatButtons.clear();
+            seatModels.clear();
+            seatGridPanel.removeAll();
+
+            if (seats.isEmpty()) {
+                clearSeatGridWithMessage("Phòng chiếu này chưa có dữ liệu ghế trong bảng Seats.");
+                return;
+            }
+
+            seatGridPanel.setLayout(new GridLayout(0, GRID_COLUMNS, 12, 12));
+            for (Seat seat : seats) {
+                JToggleButton seatBtn = createSeatButton(seat);
+                seatButtons.put(seat.getSeatId(), seatBtn);
+                seatModels.put(seat.getSeatId(), seat);
+                seatGridPanel.add(seatBtn);
+            }
+
+            seatGridPanel.revalidate();
+            seatGridPanel.repaint();
+
+            if (refreshPreview) {
+                updateInvoicePreview();
+            }
+        } catch (Exception ex) {
+            clearSeatGridWithMessage("Lỗi tải sơ đồ ghế: " + ex.getMessage());
+        }
+    }
+
+    private JToggleButton createSeatButton(Seat seat) {
+        boolean isVip = seat.getExtraPrice() != null && seat.getExtraPrice().compareTo(BigDecimal.ZERO) > 0;
+        String label = isVip
+                ? "<html><center>" + seat.getSeatCode() + "<br><span style='font-size:9px'>VIP</span></center></html>"
+                : seat.getSeatCode();
+
+        JToggleButton btn = new JToggleButton(label);
+        btn.setFont(new Font("Segoe UI", Font.BOLD, 13));
         btn.setFocusPainted(false);
         btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setPreferredSize(new Dimension(72, 52));
+        btn.setPreferredSize(new Dimension(72, 54));
 
-        if (soldSeats.contains(seatCode)) {
+        if (bookedSeatIds.contains(seat.getSeatId())) {
             applySoldSeatStyle(btn);
         } else {
-            applyAvailableSeatStyle(btn);
+            applyAvailableSeatStyle(btn, seat);
         }
 
         btn.addActionListener(e -> {
-            if (soldSeats.contains(seatCode)) {
+            if (bookedSeatIds.contains(seat.getSeatId())) {
                 return;
             }
+            isShowingReceipt = false;
             if (btn.isSelected()) {
                 applySelectedSeatStyle(btn);
             } else {
-                applyAvailableSeatStyle(btn);
+                applyAvailableSeatStyle(btn, seat);
             }
             updateInvoicePreview();
         });
@@ -245,12 +375,19 @@ public class TicketBookingPanel extends JPanel {
         return btn;
     }
 
-    private void applyAvailableSeatStyle(JToggleButton btn) {
+    private void applyAvailableSeatStyle(JToggleButton btn, Seat seat) {
+        boolean isVip = seat.getExtraPrice() != null && seat.getExtraPrice().compareTo(BigDecimal.ZERO) > 0;
         btn.setSelected(false);
         btn.setEnabled(true);
-        btn.setBackground(SEAT_AVAILABLE_BG);
-        btn.setForeground(TEXT_PRIMARY);
-        btn.putClientProperty("FlatLaf.style", "background: #E2E8F0; foreground: #0F172A; hoverBackground: #CBD5E1;");
+        if (isVip) {
+            btn.setBackground(SEAT_VIP_BG);
+            btn.setForeground(TEXT_PRIMARY);
+            btn.putClientProperty("FlatLaf.style", "background: #FEF3C7; foreground: #0F172A; hoverBackground: #FDE68A;");
+        } else {
+            btn.setBackground(SEAT_AVAILABLE_BG);
+            btn.setForeground(TEXT_PRIMARY);
+            btn.putClientProperty("FlatLaf.style", "background: #E2E8F0; foreground: #0F172A; hoverBackground: #CBD5E1;");
+        }
     }
 
     private void applySelectedSeatStyle(JToggleButton btn) {
@@ -269,31 +406,29 @@ public class TicketBookingPanel extends JPanel {
         btn.putClientProperty("FlatLaf.style", "disabledBackground: #EF4444; disabledText: #FFFFFF;");
     }
 
-    /**
-     * Chú thích 3 trạng thái màu ghế ở dưới sơ đồ.
-     */
     private JPanel createLegendPanel() {
-        JPanel legend = new JPanel(new FlowLayout(FlowLayout.CENTER, 22, 6));
+        JPanel legend = new JPanel(new FlowLayout(FlowLayout.CENTER, 18, 6));
         legend.setOpaque(false);
         legend.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, BORDER_COLOR));
 
-        legend.add(createLegendItem("Ghế trống (75.000đ)", SEAT_AVAILABLE_BG));
+        legend.add(createLegendItem("Ghế thường", SEAT_AVAILABLE_BG));
+        legend.add(createLegendItem("Ghế VIP (+phụ thu)", SEAT_VIP_BG));
         legend.add(createLegendItem("Đang chọn", SEAT_SELECTED_BG));
         legend.add(createLegendItem("Đã bán", SEAT_SOLD_BG));
         return legend;
     }
 
     private JPanel createLegendItem(String text, Color color) {
-        JPanel item = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JPanel item = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
         item.setOpaque(false);
 
         JPanel colorBox = new JPanel();
-        colorBox.setPreferredSize(new Dimension(18, 18));
+        colorBox.setPreferredSize(new Dimension(16, 16));
         colorBox.setBackground(color);
         colorBox.setBorder(BorderFactory.createLineBorder(new Color(0xCB, 0xD5, 0xE1), 1));
 
         JLabel label = new JLabel(text);
-        label.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        label.setFont(new Font("Segoe UI", Font.PLAIN, 12));
         label.setForeground(TEXT_SECONDARY);
 
         item.add(colorBox);
@@ -301,9 +436,6 @@ public class TicketBookingPanel extends JPanel {
         return item;
     }
 
-    /**
-     * Khung bên phải (35%): SĐT khách hàng, xem trước Hóa đơn, nút Thanh toán & Bỏ chọn hết.
-     */
     private JPanel createInvoiceCard() {
         JPanel card = new JPanel(new BorderLayout(0, 12));
         card.setBackground(CARD_BG);
@@ -312,12 +444,11 @@ public class TicketBookingPanel extends JPanel {
                 new EmptyBorder(18, 18, 18, 18)
         ));
 
-        // Phần đầu: Tiêu đề + ô nhập SĐT khách hàng
         JPanel topSection = new JPanel();
         topSection.setOpaque(false);
         topSection.setLayout(new BoxLayout(topSection, BoxLayout.Y_AXIS));
 
-        JLabel titleLabel = new JLabel("HÓA ĐƠN BÁN VÉ (XEM TRƯỚC)");
+        JLabel titleLabel = new JLabel("HÓA ĐƠN BÁN VÉ");
         titleLabel.setFont(new Font("Segoe UI", Font.BOLD, 15));
         titleLabel.setForeground(TEXT_PRIMARY);
         titleLabel.setAlignmentX(LEFT_ALIGNMENT);
@@ -327,33 +458,55 @@ public class TicketBookingPanel extends JPanel {
         selectedSummaryLabel.setForeground(TEXT_SECONDARY);
         selectedSummaryLabel.setAlignmentX(LEFT_ALIGNMENT);
 
-        JLabel phoneLabel = new JLabel("SĐT khách hàng:");
+        JLabel phoneLabel = new JLabel("SĐT khách hàng (tích điểm):");
         phoneLabel.setFont(new Font("Segoe UI", Font.BOLD, 13));
         phoneLabel.setForeground(TEXT_PRIMARY);
         phoneLabel.setAlignmentX(LEFT_ALIGNMENT);
 
+        JPanel phoneRow = new JPanel(new BorderLayout(8, 0));
+        phoneRow.setOpaque(false);
+        phoneRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+        phoneRow.setAlignmentX(LEFT_ALIGNMENT);
+
         phoneField = new JTextField();
         phoneField.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        phoneField.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
         phoneField.setPreferredSize(new Dimension(0, 36));
-        phoneField.putClientProperty("JTextField.placeholderText", "Nhập SĐT khách hàng (vd: 0912345678)");
-        phoneField.setAlignmentX(LEFT_ALIGNMENT);
+        phoneField.putClientProperty("JTextField.placeholderText", "Nhập SĐT thành viên (bỏ trống = khách lẻ)");
         phoneField.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                updateInvoicePreview();
+                currentCustomer = null;
+                customerStatusLabel.setText("Để trống = Khách lẻ (bấm Tìm để kiểm tra SĐT)");
+                customerStatusLabel.setForeground(TEXT_SECONDARY);
+                if (!isShowingReceipt) {
+                    updateInvoicePreview();
+                }
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                updateInvoicePreview();
+                insertUpdate(e);
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                updateInvoicePreview();
+                insertUpdate(e);
             }
         });
+
+        findCustomerButton = new JButton("Tìm");
+        findCustomerButton.setFont(new Font("Segoe UI", Font.BOLD, 12));
+        findCustomerButton.setPreferredSize(new Dimension(64, 36));
+        findCustomerButton.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        findCustomerButton.addActionListener(e -> lookupCustomerByPhone());
+
+        phoneRow.add(phoneField, BorderLayout.CENTER);
+        phoneRow.add(findCustomerButton, BorderLayout.EAST);
+
+        customerStatusLabel = new JLabel("Để trống = Khách lẻ (bấm Tìm để kiểm tra SĐT)");
+        customerStatusLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        customerStatusLabel.setForeground(TEXT_SECONDARY);
+        customerStatusLabel.setAlignmentX(LEFT_ALIGNMENT);
 
         topSection.add(titleLabel);
         topSection.add(Box.createVerticalStrut(4));
@@ -361,11 +514,12 @@ public class TicketBookingPanel extends JPanel {
         topSection.add(Box.createVerticalStrut(12));
         topSection.add(phoneLabel);
         topSection.add(Box.createVerticalStrut(6));
-        topSection.add(phoneField);
+        topSection.add(phoneRow);
+        topSection.add(Box.createVerticalStrut(4));
+        topSection.add(customerStatusLabel);
 
         card.add(topSection, BorderLayout.NORTH);
 
-        // Phần giữa: Khung JTextArea xem trước Hóa đơn
         invoiceArea = new JTextArea();
         invoiceArea.setEditable(false);
         invoiceArea.setFont(new Font("Consolas", Font.PLAIN, 13));
@@ -379,7 +533,6 @@ public class TicketBookingPanel extends JPanel {
         scrollPane.setBorder(BorderFactory.createLineBorder(BORDER_COLOR, 1));
         card.add(scrollPane, BorderLayout.CENTER);
 
-        // Phần dưới: Hai nút thao tác
         JPanel buttonPanel = new JPanel(new GridLayout(1, 2, 10, 0));
         buttonPanel.setOpaque(false);
 
@@ -402,120 +555,265 @@ public class TicketBookingPanel extends JPanel {
         buttonPanel.add(payButton);
 
         card.add(buttonPanel, BorderLayout.SOUTH);
-
         return card;
     }
 
-    /**
-     * Lấy danh sách mã ghế đang được chọn (theo thứ tự A1..E5).
-     */
-    private List<String> getSelectedSeats() {
-        List<String> selected = new ArrayList<>();
-        for (Map.Entry<String, JToggleButton> entry : seatButtons.entrySet()) {
+    private void lookupCustomerByPhone() {
+        String phone = phoneField.getText().trim();
+        if (phone.isEmpty()) {
+            currentCustomer = null;
+            customerStatusLabel.setText("Chế độ: Khách lẻ (không tích điểm)");
+            customerStatusLabel.setForeground(TEXT_SECONDARY);
+            if (!isShowingReceipt) {
+                updateInvoicePreview();
+            }
+            return;
+        }
+        try {
+            Customer found = ticketDAO.findCustomerByPhone(phone);
+            currentCustomer = found;
+            if (found != null) {
+                customerStatusLabel.setText(String.format("Thành viên: %s (%d điểm)",
+                        found.getFullName(), found.getPoints()));
+                customerStatusLabel.setForeground(new Color(0x0F, 0x76, 0x6E));
+            } else {
+                customerStatusLabel.setText("Không tìm thấy SĐT thành viên -> bán vé khách lẻ");
+                customerStatusLabel.setForeground(new Color(0xB4, 0x53, 0x09));
+            }
+            if (!isShowingReceipt) {
+                updateInvoicePreview();
+            }
+        } catch (Exception ex) {
+            customerStatusLabel.setText("Lỗi tra cứu khách hàng: " + ex.getMessage());
+            customerStatusLabel.setForeground(SEAT_SOLD_BG);
+        }
+    }
+
+    private List<Seat> getSelectedSeats() {
+        List<Seat> selected = new ArrayList<>();
+        for (Map.Entry<Integer, JToggleButton> entry : seatButtons.entrySet()) {
             JToggleButton btn = entry.getValue();
             if (btn.isEnabled() && btn.isSelected()) {
-                selected.add(entry.getKey());
+                Seat seat = seatModels.get(entry.getKey());
+                if (seat != null) {
+                    selected.add(seat);
+                }
             }
         }
         return selected;
     }
 
-    /**
-     * Cập nhật lại nội dung JTextArea xem trước Hóa đơn và tổng tiền.
-     */
-    private void updateInvoicePreview() {
-        List<String> selected = getSelectedSeats();
-        long total = selected.size() * TICKET_PRICE;
+    private BigDecimal calculateSeatPrice(Showtime showtime, Seat seat) {
+        BigDecimal base = (showtime.getTicketPrice() != null) ? showtime.getTicketPrice() : BigDecimal.ZERO;
+        BigDecimal extra = (seat.getExtraPrice() != null) ? seat.getExtraPrice() : BigDecimal.ZERO;
+        return base.add(extra);
+    }
 
-        String movie = String.valueOf(movieComboBox.getSelectedItem());
-        String showtime = String.valueOf(showtimeComboBox.getSelectedItem());
-        String phone = phoneField.getText().trim();
-        String customerText = phone.isEmpty() ? "Khách lẻ" : phone;
-        String seatListText = selected.isEmpty() ? "(Chưa chọn ghế)" : String.join(", ", selected);
+    private BigDecimal calculateTotal(Showtime showtime, List<Seat> selected) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (Seat s : selected) {
+            total = total.add(calculateSeatPrice(showtime, s));
+        }
+        return total;
+    }
+
+    private void updateInvoicePreview() {
+        Showtime showtime = (Showtime) showtimeComboBox.getSelectedItem();
+        if (showtime == null) {
+            return;
+        }
+        List<Seat> selected = getSelectedSeats();
+        BigDecimal total = calculateTotal(showtime, selected);
 
         selectedSummaryLabel.setText(selected.isEmpty()
                 ? "Chưa chọn ghế nào"
                 : String.format("Đã chọn %d ghế · Tạm tính: %s đ", selected.size(), currencyFormat.format(total)));
 
+        invoiceArea.setText(buildInvoiceText(showtime, selected, total, false, 0));
+        invoiceArea.setCaretPosition(0);
+    }
+
+    private String buildInvoiceText(Showtime showtime, List<Seat> seats, BigDecimal total,
+                                    boolean paid, int earnedPoints) {
+        String timeStr = (showtime.getStartTime() != null) ? showtime.getStartTime().format(TIME_FORMATTER) : "";
+        String phone = phoneField.getText().trim();
+        String customerText;
+        if (currentCustomer != null) {
+            customerText = currentCustomer.getFullName() + " (" + currentCustomer.getPhone() + ")";
+        } else if (!phone.isEmpty()) {
+            customerText = phone + " (Khách lẻ)";
+        } else {
+            customerText = "Khách lẻ";
+        }
+
+        StringBuilder seatDetail = new StringBuilder();
+        if (seats.isEmpty()) {
+            seatDetail.append("(Chưa chọn ghế)");
+        } else {
+            for (int i = 0; i < seats.size(); i++) {
+                Seat s = seats.get(i);
+                if (i > 0) {
+                    seatDetail.append(", ");
+                }
+                seatDetail.append(s.getSeatCode());
+                if (s.getExtraPrice() != null && s.getExtraPrice().compareTo(BigDecimal.ZERO) > 0) {
+                    seatDetail.append(" [VIP]");
+                }
+            }
+        }
+
+        BigDecimal basePrice = (showtime.getTicketPrice() != null) ? showtime.getTicketPrice() : BigDecimal.ZERO;
+
         StringBuilder sb = new StringBuilder();
         sb.append("====================================\n");
         sb.append("     RẠP CHIẾU PHIM NHÓM 9\n");
+        sb.append(paid ? "       HÓA ĐƠN THANH TOÁN\n" : "      HÓA ĐƠN (XEM TRƯỚC)\n");
         sb.append("====================================\n");
-        sb.append("Phim      : ").append(movie).append("\n");
-        sb.append("Suất chiếu: ").append(showtime).append("\n");
-        sb.append("SĐT khách : ").append(customerText).append("\n");
+        sb.append("Suất chiếu: #").append(showtime.getShowtimeId()).append(" · ").append(timeStr).append("\n");
+        sb.append("Phim      : ").append(showtime.getMovieTitle()).append("\n");
+        sb.append("Phòng     : ").append(showtime.getRoomName()).append("\n");
+        sb.append("Khách hàng: ").append(customerText).append("\n");
+        if (paid) {
+            sb.append("Ngày xuất : ").append(LocalDateTime.now().format(TIME_FORMATTER)).append("\n");
+        }
         sb.append("------------------------------------\n");
-        sb.append("Ghế chọn  : ").append(seatListText).append("\n");
-        sb.append("Số lượng  : ").append(selected.size()).append(" vé\n");
-        sb.append("Đơn giá   : ").append(currencyFormat.format(TICKET_PRICE)).append(" đ / vé\n");
+        sb.append("Ghế chọn  : ").append(seatDetail).append("\n");
+        sb.append("Số lượng  : ").append(seats.size()).append(" vé\n");
+        sb.append("Giá gốc   : ").append(currencyFormat.format(basePrice)).append(" đ / vé\n");
         sb.append("------------------------------------\n");
         sb.append("TỔNG TIỀN : ").append(currencyFormat.format(total)).append(" đ\n");
+        if (paid && earnedPoints > 0) {
+            sb.append("Điểm cộng : +").append(earnedPoints).append(" điểm thành viên\n");
+        }
+        sb.append("Trạng thái: ").append(paid ? "ĐÃ THANH TOÁN (LƯU SQL)" : "CHƯA THANH TOÁN").append("\n");
         sb.append("====================================\n");
-
-        invoiceArea.setText(sb.toString());
-        invoiceArea.setCaretPosition(0);
+        return sb.toString();
     }
 
     /**
      * Reset toàn bộ ghế đang chọn về trạng thái Ghế trống.
      */
     public void clearAllSelectedSeats() {
-        for (Map.Entry<String, JToggleButton> entry : seatButtons.entrySet()) {
-            String seatCode = entry.getKey();
-            if (!soldSeats.contains(seatCode)) {
-                applyAvailableSeatStyle(entry.getValue());
+        isShowingReceipt = false;
+        for (Map.Entry<Integer, JToggleButton> entry : seatButtons.entrySet()) {
+            int seatId = entry.getKey();
+            if (!bookedSeatIds.contains(seatId)) {
+                applyAvailableSeatStyle(entry.getValue(), seatModels.get(seatId));
             }
         }
         updateInvoicePreview();
     }
 
     /**
-     * Xử lý nút Thanh toán & In vé (chế độ UI demo).
+     * Lưu vé đã chọn vào SQL Server bằng Transaction và xuất hóa đơn.
      */
     private void handleCheckout() {
-        List<String> selected = getSelectedSeats();
-        if (selected.isEmpty()) {
-            JOptionPane.showMessageDialog(
-                    this,
-                    "Vui lòng chọn ít nhất 1 ghế trước khi thanh toán!",
-                    "Chưa chọn ghế",
-                    JOptionPane.WARNING_MESSAGE
-            );
+        Showtime showtime = (Showtime) showtimeComboBox.getSelectedItem();
+        if (showtime == null) {
+            JOptionPane.showMessageDialog(this, "Vui lòng chọn suất chiếu!", "Thiếu thông tin", JOptionPane.WARNING_MESSAGE);
             return;
         }
 
-        long total = selected.size() * TICKET_PRICE;
-        String message = String.format(
-                "Xác nhận thanh toán %d vé (%s)?\nTổng tiền: %s đ",
-                selected.size(),
-                String.join(", ", selected),
-                currencyFormat.format(total)
-        );
+        List<Seat> selected = getSelectedSeats();
+        if (selected.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "Vui lòng chọn ít nhất 1 ghế trước khi thanh toán!",
+                    "Chưa chọn ghế",
+                    JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+
+        // Kiểm tra khách hàng thành viên theo SĐT (nếu có nhập)
+        String phone = phoneField.getText().trim();
+        Integer customerId = null;
+        if (!phone.isEmpty()) {
+            try {
+                currentCustomer = ticketDAO.findCustomerByPhone(phone);
+                if (currentCustomer != null) {
+                    customerId = currentCustomer.getCustomerId();
+                    customerStatusLabel.setText(String.format("Thành viên: %s (%d điểm)",
+                            currentCustomer.getFullName(), currentCustomer.getPoints()));
+                    customerStatusLabel.setForeground(new Color(0x0F, 0x76, 0x6E));
+                } else {
+                    int walkIn = JOptionPane.showConfirmDialog(
+                            this,
+                            "Không tìm thấy khách hàng thành viên với SĐT \"" + phone + "\".\n"
+                                    + "Tiếp tục bán vé cho Khách lẻ (không cộng điểm)?",
+                            "Khách hàng chưa đăng ký",
+                            JOptionPane.YES_NO_OPTION,
+                            JOptionPane.QUESTION_MESSAGE
+                    );
+                    if (walkIn != JOptionPane.YES_OPTION) {
+                        return;
+                    }
+                }
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this,
+                        "Lỗi tra cứu khách hàng: " + ex.getMessage(),
+                        "Lỗi SQL",
+                        JOptionPane.ERROR_MESSAGE);
+                return;
+            }
+        }
+
+        BigDecimal total = calculateTotal(showtime, selected);
+        StringBuilder codes = new StringBuilder();
+        for (int i = 0; i < selected.size(); i++) {
+            if (i > 0) codes.append(", ");
+            codes.append(selected.get(i).getSeatCode());
+        }
+
         int confirm = JOptionPane.showConfirmDialog(
                 this,
-                message,
+                String.format("Xác nhận thanh toán %d vé (%s)?\nTổng tiền: %s đ",
+                        selected.size(), codes, currencyFormat.format(total)),
                 "Xác nhận Thanh toán & In vé",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.QUESTION_MESSAGE
         );
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
 
-        if (confirm == JOptionPane.YES_OPTION) {
-            for (String seatCode : selected) {
-                soldSeats.add(seatCode);
-                applySoldSeatStyle(seatButtons.get(seatCode));
+        double unitPrice = (showtime.getTicketPrice() != null) ? showtime.getTicketPrice().doubleValue() : 0.0;
+        try {
+            boolean ok = ticketDAO.bookTickets(showtime.getShowtimeId(), selected, customerId, currentUserId, unitPrice);
+            if (ok) {
+                int earnedPoints = (customerId != null) ? selected.size() * POINTS_PER_TICKET : 0;
+                if (currentCustomer != null && earnedPoints > 0) {
+                    currentCustomer.setPoints(currentCustomer.getPoints() + earnedPoints);
+                    customerStatusLabel.setText(String.format("Thành viên: %s (%d điểm)",
+                            currentCustomer.getFullName(), currentCustomer.getPoints()));
+                }
+
+                // In hóa đơn hoàn chỉnh sang khung phải và khóa các ghế vừa bán ngay lập tức
+                isShowingReceipt = true;
+                invoiceArea.setText(buildInvoiceText(showtime, selected, total, true, earnedPoints));
+                invoiceArea.setCaretPosition(0);
+                selectedSummaryLabel.setText("Đã xuất hóa đơn thành công (" + selected.size() + " vé)");
+
+                loadSeatsForSelectedShowtime(false);
+
+                String msg = "Thanh toán & lưu SQL thành công " + selected.size() + " vé (" + codes + ")!";
+                if (earnedPoints > 0) {
+                    msg += "\nĐã cộng +" + earnedPoints + " điểm cho khách hàng " + currentCustomer.getFullName() + ".";
+                }
+                JOptionPane.showMessageDialog(this, msg, "Bán vé thành công", JOptionPane.INFORMATION_MESSAGE);
             }
-            updateInvoicePreview();
+        } catch (Exception ex) {
             JOptionPane.showMessageDialog(
                     this,
-                    "Thanh toán thành công! Đã xuất vé cho ghế: " + String.join(", ", selected),
-                    "In vé thành công",
-                    JOptionPane.INFORMATION_MESSAGE
+                    "Không thể lưu vé xuống SQL Server:\n" + ex.getMessage(),
+                    "Lỗi thanh toán",
+                    JOptionPane.ERROR_MESSAGE
             );
+            isShowingReceipt = false;
+            loadSeatsForSelectedShowtime(true);
         }
     }
 
     /**
-     * Hàm main để chạy thử độc lập màn hình Bán vé & Sơ đồ ghế với FlatLightLaf.
+     * Hàm main để chạy thử trực tiếp màn hình Bán vé nối SQL Server với FlatLightLaf.
      */
     public static void main(String[] args) {
         FlatLightLaf.setup();
@@ -524,10 +822,10 @@ public class TicketBookingPanel extends JPanel {
         UIManager.put("TextComponent.arc", 8);
 
         SwingUtilities.invokeLater(() -> {
-            JFrame frame = new JFrame("Demo JV-04: Bán vé & Sơ đồ chọn ghế (TicketBookingPanel)");
+            JFrame frame = new JFrame("JV-09: Bán vé & Sơ đồ ghế (SQL Server)");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-            frame.setSize(1080, 680);
-            frame.setMinimumSize(new Dimension(920, 600));
+            frame.setSize(1120, 700);
+            frame.setMinimumSize(new Dimension(940, 620));
             frame.setLocationRelativeTo(null);
 
             JPanel wrapper = new JPanel(new BorderLayout());
