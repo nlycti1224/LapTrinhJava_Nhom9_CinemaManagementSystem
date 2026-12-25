@@ -1,36 +1,28 @@
 package com.nhom9.cinema.ui;
 
 import com.formdev.flatlaf.FlatLightLaf;
+import com.nhom9.cinema.model.User;
 
 import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
 import javax.swing.JButton;
-import javax.swing.JFrame;
-import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
-import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Cursor;
-import java.awt.Dimension;
-import java.awt.Font;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Cửa sổ chính (MainFrame) của hệ thống Quản lý Rạp chiếu phim - Nhóm 9.
- * Sử dụng giao diện FlatLaf, thanh Sidebar bên trái và CardLayout ở trung tâm
- * để các phân hệ (JV-03, JV-04, JV-05) lắp JPanel vào nhanh chóng.
+ * Cửa sổ chính (MainFrame) dạng NetBeans JFrameForm kéo thả (tab Design).
+ * Hỗ trợ phân quyền Admin / Staff từ LoginFrame (Quest JV-07) và chuyển 6 màn hình bằng CardLayout.
  */
-public class MainFrame extends JFrame {
+public class MainFrame extends javax.swing.JFrame {
 
-    // Khóa định danh cho từng màn hình trong CardLayout (dùng khi registerPanel / showCard)
+    // Khóa định danh cho từng màn hình trong CardLayout
     public static final String CARD_MOVIES = "MOVIES";
     public static final String CARD_ROOMS = "ROOMS";
     public static final String CARD_SHOWTIMES = "SHOWTIMES";
@@ -38,184 +30,123 @@ public class MainFrame extends JFrame {
     public static final String CARD_CUSTOMERS = "CUSTOMERS";
     public static final String CARD_REPORTS = "REPORTS";
 
-    // Bảng màu giao diện chủ đạo
-    private static final Color SIDEBAR_BG = new Color(0x1E, 0x29, 0x3B);
     private static final Color SIDEBAR_BTN_BG = new Color(0x27, 0x34, 0x49);
     private static final Color SIDEBAR_BTN_ACTIVE = new Color(0x25, 0x63, 0xEB);
-    private static final Color SIDEBAR_TEXT = new Color(0xF8, 0xFA, 0xFC);
-    private static final Color SIDEBAR_MUTED = new Color(0x94, 0xA3, 0xB8);
-    private static final Color LOGOUT_BTN_BG = new Color(0x99, 0x1B, 0x1B);
-    private static final Color CONTENT_BG = new Color(0xF8, 0xFA, 0xFC);
     private static final Color BORDER_COLOR = new Color(0xE2, 0xE8, 0xF0);
-    private static final Color TEXT_PRIMARY = new Color(0x0F, 0x17, 0x2A);
-    private static final Color TEXT_SECONDARY = new Color(0x47, 0x55, 0x69);
 
-    private final CardLayout cardLayout = new CardLayout();
-    private final JPanel contentPanel = new JPanel(cardLayout);
+    private static User sessionUser;
+
     private final Map<String, JButton> navButtons = new LinkedHashMap<>();
     private final Map<String, String> cardTitles = new LinkedHashMap<>();
     private final Map<String, JPanel> registeredPanels = new LinkedHashMap<>();
 
-    private JLabel headerTitleLabel;
-    private JLabel userInfoLabel;
+    private User activeUser;
+    private boolean adminMode = true;
+
     private MovieManagementPanel moviePanel;
     private RoomManagementPanel roomPanel;
     private ShowtimeManagementPanel showtimePanel;
+    private TicketBookingPanel ticketPanel;
+    private CustomerPanel customerPanel;
+    private ReportPanel reportPanel;
 
     public MainFrame() {
-        setTitle("CinemaManager - Hệ thống Quản lý Rạp chiếu phim (Nhóm 9)");
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-        setSize(1200, 760);
-        setMinimumSize(new Dimension(1024, 680));
-        setLocationRelativeTo(null);
-        setLayout(new BorderLayout());
+        this(null);
+    }
 
-        // Khai báo tiêu đề hiển thị trên Top Header cho từng card
+    public MainFrame(User user) {
+        this.activeUser = user;
+        initComponents();
+        configureAppearance();
+        initCardMetadata();
+        initPanels();
+
+        if (user != null) {
+            setSessionUser(user);
+            setCurrentUser(user.getFullName(), user.getRole());
+            ticketPanel.setCurrentUserId(user.getUserId());
+            applyRolePermissions(user);
+        } else {
+            adminMode = true;
+            lblUserInfo.setText("Người dùng: Chưa đăng nhập (Demo Mode)");
+            showCard(CARD_MOVIES);
+        }
+        setLocationRelativeTo(null);
+    }
+
+    public static User getSessionUser() {
+        return sessionUser;
+    }
+
+    public static void setSessionUser(User user) {
+        sessionUser = user;
+    }
+
+    private void configureAppearance() {
+        pnlHeader.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_COLOR),
+                new EmptyBorder(0, 24, 0, 24)
+        ));
+
+        Cursor hand = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR);
+        JButton[] allBtns = {btnMovies, btnRooms, btnShowtimes, btnTicketing, btnCustomers, btnReports, btnLogout};
+        for (JButton b : allBtns) {
+            b.setCursor(hand);
+            b.setBorder(new EmptyBorder(10, 14, 10, 14));
+        }
+
+        navButtons.put(CARD_MOVIES, btnMovies);
+        navButtons.put(CARD_ROOMS, btnRooms);
+        navButtons.put(CARD_SHOWTIMES, btnShowtimes);
+        navButtons.put(CARD_TICKETING, btnTicketing);
+        navButtons.put(CARD_CUSTOMERS, btnCustomers);
+        navButtons.put(CARD_REPORTS, btnReports);
+    }
+
+    private void initCardMetadata() {
         cardTitles.put(CARD_MOVIES, "Quản lý Phim");
         cardTitles.put(CARD_ROOMS, "Quản lý Phòng chiếu");
         cardTitles.put(CARD_SHOWTIMES, "Quản lý Suất chiếu");
         cardTitles.put(CARD_TICKETING, "Bán vé & Sơ đồ chọn ghế");
         cardTitles.put(CARD_CUSTOMERS, "Quản lý Khách hàng thành viên");
         cardTitles.put(CARD_REPORTS, "Thống kê Doanh thu");
-
-        // 1. Dựng thanh Sidebar bên trái (240px)
-        add(createSidebar(), BorderLayout.WEST);
-
-        // 2. Dựng khu vực bên phải gồm Top Header + Content (CardLayout)
-        JPanel rightWrapper = new JPanel(new BorderLayout());
-        rightWrapper.setBackground(CONTENT_BG);
-        rightWrapper.add(createHeader(), BorderLayout.NORTH);
-
-        contentPanel.setBackground(CONTENT_BG);
-        contentPanel.setBorder(new EmptyBorder(16, 16, 16, 16));
-        initPanels();
-        rightWrapper.add(contentPanel, BorderLayout.CENTER);
-
-        add(rightWrapper, BorderLayout.CENTER);
-
-        // Mặc định mở màn hình đầu tiên
-        showCard(CARD_MOVIES);
     }
 
-    /**
-     * Tạo thanh điều hướng Sidebar bên trái với 5 nút:
-     * 4 phân hệ chính + nút Đăng xuất ở cuối.
-     */
-    private JPanel createSidebar() {
-        JPanel sidebar = new JPanel();
-        sidebar.setPreferredSize(new Dimension(240, 0));
-        sidebar.setBackground(SIDEBAR_BG);
-        sidebar.setLayout(new BoxLayout(sidebar, BoxLayout.Y_AXIS));
-        sidebar.setBorder(new EmptyBorder(20, 14, 20, 14));
-
-        // Logo / Tiêu đề hệ thống
-        JLabel brandLabel = new JLabel("CINEMA MANAGER");
-        brandLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        brandLabel.setForeground(SIDEBAR_TEXT);
-        brandLabel.setAlignmentX(LEFT_ALIGNMENT);
-
-        JLabel subBrandLabel = new JLabel("Nhóm 9 · Java Swing + SQL");
-        subBrandLabel.setFont(new Font("Segoe UI", Font.PLAIN, 12));
-        subBrandLabel.setForeground(SIDEBAR_MUTED);
-        subBrandLabel.setAlignmentX(LEFT_ALIGNMENT);
-
-        sidebar.add(brandLabel);
-        sidebar.add(Box.createVerticalStrut(4));
-        sidebar.add(subBrandLabel);
-        sidebar.add(Box.createVerticalStrut(24));
-
-        // 6 nút chuyển màn hình phân hệ
-        addNavButton(sidebar, "Quản lý Phim", CARD_MOVIES);
-        sidebar.add(Box.createVerticalStrut(8));
-        addNavButton(sidebar, "Phòng chiếu", CARD_ROOMS);
-        sidebar.add(Box.createVerticalStrut(8));
-        addNavButton(sidebar, "Suất chiếu", CARD_SHOWTIMES);
-        sidebar.add(Box.createVerticalStrut(8));
-        addNavButton(sidebar, "Bán vé & Ghế", CARD_TICKETING);
-        sidebar.add(Box.createVerticalStrut(8));
-        addNavButton(sidebar, "Khách hàng", CARD_CUSTOMERS);
-        sidebar.add(Box.createVerticalStrut(8));
-        addNavButton(sidebar, "Thống kê", CARD_REPORTS);
-
-        // Đẩy nút Đăng xuất xuống sát đáy Sidebar
-        sidebar.add(Box.createVerticalGlue());
-
-        JButton btnLogout = createStyledSidebarButton("Đăng xuất", LOGOUT_BTN_BG);
-        btnLogout.addActionListener(e -> handleLogout());
-        sidebar.add(btnLogout);
-
-        return sidebar;
-    }
-
-    private void addNavButton(JPanel sidebar, String text, String cardKey) {
-        JButton btn = createStyledSidebarButton(text, SIDEBAR_BTN_BG);
-        btn.addActionListener(e -> showCard(cardKey));
-        navButtons.put(cardKey, btn);
-        sidebar.add(btn);
-    }
-
-    private JButton createStyledSidebarButton(String text, Color bgColor) {
-        JButton btn = new JButton(text);
-        btn.setFont(new Font("Segoe UI", Font.BOLD, 14));
-        btn.setForeground(SIDEBAR_TEXT);
-        btn.setBackground(bgColor);
-        btn.setFocusPainted(false);
-        btn.setBorderPainted(false);
-        btn.setHorizontalAlignment(SwingConstants.LEFT);
-        btn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        btn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
-        btn.setPreferredSize(new Dimension(212, 44));
-        btn.setBorder(new EmptyBorder(10, 14, 10, 14));
-        btn.setAlignmentX(LEFT_ALIGNMENT);
-        return btn;
-    }
-
-    /**
-     * Tạo thanh Header phía trên hiển thị tên phân hệ đang mở và tài khoản hiện tại.
-     */
-    private JPanel createHeader() {
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(Color.WHITE);
-        header.setPreferredSize(new Dimension(0, 60));
-        header.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER_COLOR),
-                new EmptyBorder(0, 24, 0, 24)
-        ));
-
-        headerTitleLabel = new JLabel("Quản lý Phim");
-        headerTitleLabel.setFont(new Font("Segoe UI", Font.BOLD, 18));
-        headerTitleLabel.setForeground(TEXT_PRIMARY);
-
-        userInfoLabel = new JLabel("Người dùng: Chưa đăng nhập (Demo Mode)");
-        userInfoLabel.setFont(new Font("Segoe UI", Font.PLAIN, 13));
-        userInfoLabel.setForeground(TEXT_SECONDARY);
-
-        header.add(headerTitleLabel, BorderLayout.WEST);
-        header.add(userInfoLabel, BorderLayout.EAST);
-        return header;
-    }
-
-    /**
-     * Khởi tạo và gắn toàn bộ 6 panel giao diện phân hệ vào CardLayout.
-     */
     private void initPanels() {
         moviePanel = new MovieManagementPanel();
         roomPanel = new RoomManagementPanel();
         showtimePanel = new ShowtimeManagementPanel();
+        ticketPanel = new TicketBookingPanel();
+        customerPanel = new CustomerPanel();
+        reportPanel = new ReportPanel();
+
         registerPanel(CARD_MOVIES, moviePanel);
         registerPanel(CARD_ROOMS, roomPanel);
         registerPanel(CARD_SHOWTIMES, showtimePanel);
-        registerPanel(CARD_TICKETING, new TicketBookingPanel());
-        registerPanel(CARD_CUSTOMERS, new CustomerPanel());
-        registerPanel(CARD_REPORTS, new ReportPanel());
+        registerPanel(CARD_TICKETING, ticketPanel);
+        registerPanel(CARD_CUSTOMERS, customerPanel);
+        registerPanel(CARD_REPORTS, reportPanel);
     }
 
     /**
-     * Cho phép các phân hệ lắp JPanel thật vào CardLayout (tự gỡ panel cũ nếu trùng cardKey).
-     *
-     * @param cardKey Hằng số CARD_* của MainFrame
-     * @param panel   JPanel giao diện phân hệ
+     * Phân quyền theo vai trò:
+     * - Admin: thấy và mở toàn bộ 6 phân hệ.
+     * - Nhân viên bán vé (Staff): chỉ mở Bán vé & Ghế và Khách hàng.
      */
+    private void applyRolePermissions(User user) {
+        adminMode = user != null && "Admin".equalsIgnoreCase(user.getRole());
+
+        btnMovies.setVisible(adminMode);
+        btnRooms.setVisible(adminMode);
+        btnShowtimes.setVisible(adminMode);
+        btnReports.setVisible(adminMode);
+
+        btnTicketing.setVisible(true);
+        btnCustomers.setVisible(true);
+
+        showCard(adminMode ? CARD_MOVIES : CARD_TICKETING);
+    }
+
     public void registerPanel(String cardKey, JPanel panel) {
         JPanel previous = registeredPanels.put(cardKey, panel);
         if (previous != null) {
@@ -226,14 +157,20 @@ public class MainFrame extends JFrame {
         contentPanel.repaint();
     }
 
-    /**
-     * Chuyển màn hình hiển thị ở khu vực chính và cập nhật trạng thái nút Sidebar.
-     *
-     * @param cardKey Hằng số CARD_* của MainFrame
-     */
     public void showCard(String cardKey) {
-        cardLayout.show(contentPanel, cardKey);
-        headerTitleLabel.setText(cardTitles.getOrDefault(cardKey, "CinemaManager"));
+        if (!adminMode && !(CARD_TICKETING.equals(cardKey) || CARD_CUSTOMERS.equals(cardKey))) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Tài khoản nhân viên chỉ có quyền truy cập Bán vé & Ghế và Khách hàng.",
+                    "Không có quyền truy cập",
+                    JOptionPane.WARNING_MESSAGE
+            );
+            return;
+        }
+
+        CardLayout layout = (CardLayout) contentPanel.getLayout();
+        layout.show(contentPanel, cardKey);
+        lblHeaderTitle.setText(cardTitles.getOrDefault(cardKey, "CinemaManager"));
 
         for (Map.Entry<String, JButton> entry : navButtons.entrySet()) {
             boolean active = entry.getKey().equals(cardKey);
@@ -245,11 +182,8 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /**
-     * Cập nhật thông tin tài khoản đang đăng nhập lên Header (sẽ gọi từ LoginFrame ở JV-07).
-     */
     public void setCurrentUser(String fullName, String role) {
-        userInfoLabel.setText("Xin chào: " + fullName + " (" + role + ")");
+        lblUserInfo.setText("Xin chào: " + fullName + " (" + role + ")");
     }
 
     private void handleLogout() {
@@ -261,24 +195,266 @@ public class MainFrame extends JFrame {
                 JOptionPane.QUESTION_MESSAGE
         );
         if (choice == JOptionPane.YES_OPTION) {
-            // Ở JV-07 sẽ mở lại LoginFrame tại đây
+            sessionUser = null;
+            activeUser = null;
+            new LoginFrame().setVisible(true);
             dispose();
         }
     }
 
-    /**
-     * Khởi chạy giao diện FlatLaf và mở MainFrame.
-     */
+    @SuppressWarnings("unchecked")
+    // <editor-fold defaultstate="collapsed" desc="Generated Code">//GEN-BEGIN:initComponents
+    private void initComponents() {
+
+        pnlSidebar = new javax.swing.JPanel();
+        pnlBrand = new javax.swing.JPanel();
+        lblBrand = new javax.swing.JLabel();
+        lblSubBrand = new javax.swing.JLabel();
+        pnlNavButtons = new javax.swing.JPanel();
+        pnlNavGrid = new javax.swing.JPanel();
+        btnMovies = new javax.swing.JButton();
+        btnRooms = new javax.swing.JButton();
+        btnShowtimes = new javax.swing.JButton();
+        btnTicketing = new javax.swing.JButton();
+        btnCustomers = new javax.swing.JButton();
+        btnReports = new javax.swing.JButton();
+        btnLogout = new javax.swing.JButton();
+        pnlRightWrapper = new javax.swing.JPanel();
+        pnlHeader = new javax.swing.JPanel();
+        lblHeaderTitle = new javax.swing.JLabel();
+        lblUserInfo = new javax.swing.JLabel();
+        contentPanel = new javax.swing.JPanel();
+
+        setDefaultCloseOperation(javax.swing.WindowConstants.EXIT_ON_CLOSE);
+        setTitle("CinemaManager - Hệ thống Quản lý Rạp chiếu phim (Nhóm 9)");
+        setMinimumSize(new java.awt.Dimension(1024, 680));
+        setPreferredSize(new java.awt.Dimension(1200, 760));
+
+        pnlSidebar.setBackground(new java.awt.Color(30, 41, 59));
+        pnlSidebar.setBorder(javax.swing.BorderFactory.createEmptyBorder(20, 14, 20, 14));
+        pnlSidebar.setPreferredSize(new java.awt.Dimension(240, 0));
+        pnlSidebar.setLayout(new java.awt.BorderLayout(0, 20));
+
+        pnlBrand.setOpaque(false);
+        pnlBrand.setLayout(new java.awt.GridLayout(2, 1, 0, 4));
+
+        lblBrand.setFont(new java.awt.Font("Segoe UI", 1, 18)); // NOI18N
+        lblBrand.setForeground(new java.awt.Color(248, 250, 252));
+        lblBrand.setText("CINEMA MANAGER");
+        pnlBrand.add(lblBrand);
+
+        lblSubBrand.setFont(new java.awt.Font("Segoe UI", 0, 12)); // NOI18N
+        lblSubBrand.setForeground(new java.awt.Color(148, 163, 184));
+        lblSubBrand.setText("Nhóm 9 · Java Swing + SQL");
+        pnlBrand.add(lblSubBrand);
+
+        pnlSidebar.add(pnlBrand, java.awt.BorderLayout.PAGE_START);
+
+        pnlNavButtons.setOpaque(false);
+        pnlNavButtons.setLayout(new java.awt.BorderLayout());
+
+        pnlNavGrid.setOpaque(false);
+        pnlNavGrid.setLayout(new java.awt.GridLayout(6, 1, 0, 8));
+
+        btnMovies.setBackground(new java.awt.Color(39, 52, 73));
+        btnMovies.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnMovies.setForeground(new java.awt.Color(248, 250, 252));
+        btnMovies.setText("Quản lý Phim");
+        btnMovies.setBorderPainted(false);
+        btnMovies.setFocusPainted(false);
+        btnMovies.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnMovies.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnMovies.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnMoviesActionPerformed(evt);
+            }
+        });
+        pnlNavGrid.add(btnMovies);
+
+        btnRooms.setBackground(new java.awt.Color(39, 52, 73));
+        btnRooms.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnRooms.setForeground(new java.awt.Color(248, 250, 252));
+        btnRooms.setText("Phòng chiếu");
+        btnRooms.setBorderPainted(false);
+        btnRooms.setFocusPainted(false);
+        btnRooms.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnRooms.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnRooms.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnRoomsActionPerformed(evt);
+            }
+        });
+        pnlNavGrid.add(btnRooms);
+
+        btnShowtimes.setBackground(new java.awt.Color(39, 52, 73));
+        btnShowtimes.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnShowtimes.setForeground(new java.awt.Color(248, 250, 252));
+        btnShowtimes.setText("Suất chiếu");
+        btnShowtimes.setBorderPainted(false);
+        btnShowtimes.setFocusPainted(false);
+        btnShowtimes.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnShowtimes.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnShowtimes.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnShowtimesActionPerformed(evt);
+            }
+        });
+        pnlNavGrid.add(btnShowtimes);
+
+        btnTicketing.setBackground(new java.awt.Color(39, 52, 73));
+        btnTicketing.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnTicketing.setForeground(new java.awt.Color(248, 250, 252));
+        btnTicketing.setText("Bán vé & Ghế");
+        btnTicketing.setBorderPainted(false);
+        btnTicketing.setFocusPainted(false);
+        btnTicketing.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnTicketing.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnTicketing.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnTicketingActionPerformed(evt);
+            }
+        });
+        pnlNavGrid.add(btnTicketing);
+
+        btnCustomers.setBackground(new java.awt.Color(39, 52, 73));
+        btnCustomers.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnCustomers.setForeground(new java.awt.Color(248, 250, 252));
+        btnCustomers.setText("Khách hàng");
+        btnCustomers.setBorderPainted(false);
+        btnCustomers.setFocusPainted(false);
+        btnCustomers.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnCustomers.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnCustomers.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnCustomersActionPerformed(evt);
+            }
+        });
+        pnlNavGrid.add(btnCustomers);
+
+        btnReports.setBackground(new java.awt.Color(39, 52, 73));
+        btnReports.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnReports.setForeground(new java.awt.Color(248, 250, 252));
+        btnReports.setText("Thống kê");
+        btnReports.setBorderPainted(false);
+        btnReports.setFocusPainted(false);
+        btnReports.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnReports.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnReports.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnReportsActionPerformed(evt);
+            }
+        });
+        pnlNavGrid.add(btnReports);
+
+        pnlNavButtons.add(pnlNavGrid, java.awt.BorderLayout.PAGE_START);
+
+        pnlSidebar.add(pnlNavButtons, java.awt.BorderLayout.CENTER);
+
+        btnLogout.setBackground(new java.awt.Color(153, 27, 27));
+        btnLogout.setFont(new java.awt.Font("Segoe UI", 1, 14)); // NOI18N
+        btnLogout.setForeground(new java.awt.Color(248, 250, 252));
+        btnLogout.setText("Đăng xuất");
+        btnLogout.setBorderPainted(false);
+        btnLogout.setFocusPainted(false);
+        btnLogout.setHorizontalAlignment(javax.swing.SwingConstants.LEFT);
+        btnLogout.setPreferredSize(new java.awt.Dimension(212, 44));
+        btnLogout.addActionListener(new java.awt.event.ActionListener() {
+            public void actionPerformed(java.awt.event.ActionEvent evt) {
+                btnLogoutActionPerformed(evt);
+            }
+        });
+        pnlSidebar.add(btnLogout, java.awt.BorderLayout.PAGE_END);
+
+        getContentPane().add(pnlSidebar, java.awt.BorderLayout.LINE_START);
+
+        pnlRightWrapper.setBackground(new java.awt.Color(248, 250, 252));
+        pnlRightWrapper.setLayout(new java.awt.BorderLayout());
+
+        pnlHeader.setBackground(new java.awt.Color(255, 255, 255));
+        pnlHeader.setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 24, 0, 24));
+        pnlHeader.setPreferredSize(new java.awt.Dimension(0, 60));
+        pnlHeader.setLayout(new java.awt.BorderLayout());
+
+        lblHeaderTitle.setFont(new java.awt.Font("Segoe UI", 1, 18)); // NOI18N
+        lblHeaderTitle.setForeground(new java.awt.Color(15, 23, 42));
+        lblHeaderTitle.setText("Quản lý Phim");
+        pnlHeader.add(lblHeaderTitle, java.awt.BorderLayout.LINE_START);
+
+        lblUserInfo.setFont(new java.awt.Font("Segoe UI", 0, 13)); // NOI18N
+        lblUserInfo.setForeground(new java.awt.Color(71, 85, 105));
+        lblUserInfo.setText("Người dùng: Chưa đăng nhập (Demo Mode)");
+        pnlHeader.add(lblUserInfo, java.awt.BorderLayout.LINE_END);
+
+        pnlRightWrapper.add(pnlHeader, java.awt.BorderLayout.PAGE_START);
+
+        contentPanel.setBackground(new java.awt.Color(248, 250, 252));
+        contentPanel.setBorder(javax.swing.BorderFactory.createEmptyBorder(16, 16, 16, 16));
+        contentPanel.setLayout(new java.awt.CardLayout());
+        pnlRightWrapper.add(contentPanel, java.awt.BorderLayout.CENTER);
+
+        getContentPane().add(pnlRightWrapper, java.awt.BorderLayout.CENTER);
+
+        pack();
+        setLocationRelativeTo(null);
+    }// </editor-fold>//GEN-END:initComponents
+
+    private void btnMoviesActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnMoviesActionPerformed
+        showCard(CARD_MOVIES);
+    }//GEN-LAST:event_btnMoviesActionPerformed
+
+    private void btnRoomsActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnRoomsActionPerformed
+        showCard(CARD_ROOMS);
+    }//GEN-LAST:event_btnRoomsActionPerformed
+
+    private void btnShowtimesActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnShowtimesActionPerformed
+        showCard(CARD_SHOWTIMES);
+    }//GEN-LAST:event_btnShowtimesActionPerformed
+
+    private void btnTicketingActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnTicketingActionPerformed
+        showCard(CARD_TICKETING);
+    }//GEN-LAST:event_btnTicketingActionPerformed
+
+    private void btnCustomersActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnCustomersActionPerformed
+        showCard(CARD_CUSTOMERS);
+    }//GEN-LAST:event_btnCustomersActionPerformed
+
+    private void btnReportsActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnReportsActionPerformed
+        showCard(CARD_REPORTS);
+    }//GEN-LAST:event_btnReportsActionPerformed
+
+    private void btnLogoutActionPerformed(java.awt.event.ActionEvent evt) {//GEN-FIRST:event_btnLogoutActionPerformed
+        handleLogout();
+    }//GEN-LAST:event_btnLogoutActionPerformed
+
     public static void main(String[] args) {
-        // Cài đặt FlatLaf trước khi tạo bất kỳ component Swing nào
         FlatLightLaf.setup();
         UIManager.put("Button.arc", 10);
         UIManager.put("Component.arc", 10);
         UIManager.put("TextComponent.arc", 8);
 
         SwingUtilities.invokeLater(() -> {
-            MainFrame frame = new MainFrame();
-            frame.setVisible(true);
+            new LoginFrame().setVisible(true);
         });
     }
+
+    // Variables declaration - do not modify//GEN-BEGIN:variables
+    private javax.swing.JButton btnCustomers;
+    private javax.swing.JButton btnLogout;
+    private javax.swing.JButton btnMovies;
+    private javax.swing.JButton btnReports;
+    private javax.swing.JButton btnRooms;
+    private javax.swing.JButton btnShowtimes;
+    private javax.swing.JButton btnTicketing;
+    private javax.swing.JPanel contentPanel;
+    private javax.swing.JLabel lblBrand;
+    private javax.swing.JLabel lblHeaderTitle;
+    private javax.swing.JLabel lblSubBrand;
+    private javax.swing.JLabel lblUserInfo;
+    private javax.swing.JPanel pnlBrand;
+    private javax.swing.JPanel pnlHeader;
+    private javax.swing.JPanel pnlNavButtons;
+    private javax.swing.JPanel pnlNavGrid;
+    private javax.swing.JPanel pnlRightWrapper;
+    private javax.swing.JPanel pnlSidebar;
+    // End of variables declaration//GEN-END:variables
 }
