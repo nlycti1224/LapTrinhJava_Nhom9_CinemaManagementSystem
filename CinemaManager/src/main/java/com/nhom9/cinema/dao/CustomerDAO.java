@@ -106,6 +106,11 @@ public class CustomerDAO {
                     customer.setCustomerId(keys.getInt(1));
                 }
             }
+        } catch (SQLException ex) {
+            if (ex.getErrorCode() == 2627 || ex.getErrorCode() == 2601) {
+                throw new IllegalStateException("Số điện thoại này đã tồn tại trong hệ thống.", ex);
+            }
+            throw ex;
         }
         return customer;
     }
@@ -123,6 +128,11 @@ public class CustomerDAO {
             ps.setInt(3, customer.getPoints());
             ps.setInt(4, customer.getCustomerId());
             return ps.executeUpdate() > 0;
+        } catch (SQLException ex) {
+            if (ex.getErrorCode() == 2627 || ex.getErrorCode() == 2601) {
+                throw new IllegalStateException("Số điện thoại này đang thuộc về khách hàng khác.", ex);
+            }
+            throw ex;
         }
     }
 
@@ -164,8 +174,11 @@ public class CustomerDAO {
         if (customer.getFullName() == null || customer.getFullName().trim().isEmpty()) {
             throw new IllegalArgumentException("Họ tên khách hàng không được để trống.");
         }
-        if (customer.getPhone() == null || customer.getPhone().trim().isEmpty()) {
-            throw new IllegalArgumentException("Số điện thoại không được để trống.");
+        if (customer.getFullName().trim().length() > 100) {
+            throw new IllegalArgumentException("Họ tên khách hàng không được vượt quá 100 ký tự.");
+        }
+        if (customer.getPhone() == null || !customer.getPhone().trim().matches("0\\d{9}")) {
+            throw new IllegalArgumentException("Số điện thoại phải gồm đúng 10 chữ số (0-9) và bắt đầu bằng số 0.");
         }
         if (customer.getPoints() < 0) {
             throw new IllegalArgumentException("Điểm tích lũy không được âm.");

@@ -402,6 +402,17 @@ public class CustomerPanel extends JPanel {
             reloadData();
             JOptionPane.showMessageDialog(this, "Đã thêm khách hàng " + input.fullName + " (" + code + ").",
                     "Thành công", JOptionPane.INFORMATION_MESSAGE);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            showWarning(ex.getMessage());
+            txtPhone.requestFocus();
+        } catch (java.sql.SQLException ex) {
+            if (ex.getErrorCode() == 2627 || ex.getErrorCode() == 2601) {
+                showWarning("Số điện thoại này đã tồn tại trong CSDL!");
+                txtPhone.requestFocus();
+            } else {
+                JOptionPane.showMessageDialog(this, "Lỗi thêm khách hàng: " + ex.getMessage(),
+                        "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
+            }
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Lỗi thêm khách hàng: " + ex.getMessage(),
                     "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
@@ -439,6 +450,17 @@ public class CustomerPanel extends JPanel {
             reloadData();
             JOptionPane.showMessageDialog(this, "Đã cập nhật thông tin khách hàng.",
                     "Thành công", JOptionPane.INFORMATION_MESSAGE);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            showWarning(ex.getMessage());
+            txtPhone.requestFocus();
+        } catch (java.sql.SQLException ex) {
+            if (ex.getErrorCode() == 2627 || ex.getErrorCode() == 2601) {
+                showWarning("Số điện thoại này đang thuộc về khách hàng khác!");
+                txtPhone.requestFocus();
+            } else {
+                JOptionPane.showMessageDialog(this, "Lỗi cập nhật khách hàng: " + ex.getMessage(),
+                        "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
+            }
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Lỗi cập nhật khách hàng: " + ex.getMessage(),
                     "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
@@ -533,37 +555,76 @@ public class CustomerPanel extends JPanel {
         updateTotalCountLabel();
     }
 
-    private CustomerInput validateInput() {
-        String fullName = txtFullName.getText().trim();
-        String phone = txtPhone.getText().trim();
-        String pointsText = txtPoints.getText().trim();
-
+    /**
+     * Kiểm tra hợp lệ họ tên khách hàng (không rỗng, tối đa 100 ký tự).
+     */
+    public static String validateFullName(String rawName) {
+        String fullName = rawName == null ? "" : rawName.trim();
         if (fullName.isEmpty()) {
-            showWarning("Vui lòng nhập họ tên khách hàng.");
+            throw new IllegalArgumentException("Vui lòng nhập họ tên khách hàng.");
+        }
+        if (fullName.length() > 100) {
+            throw new IllegalArgumentException("Họ tên khách hàng không được vượt quá 100 ký tự.");
+        }
+        return fullName;
+    }
+
+    /**
+     * Kiểm tra hợp lệ số điện thoại (đúng 10 chữ số 0-9, bắt đầu bằng số 0).
+     */
+    public static String validatePhone(String rawPhone) {
+        String phone = rawPhone == null ? "" : rawPhone.trim();
+        if (!phone.matches("0\\d{9}")) {
+            throw new IllegalArgumentException("Số điện thoại phải gồm đúng 10 chữ số (0-9) và bắt đầu bằng số 0.");
+        }
+        return phone;
+    }
+
+    /**
+     * Chuyển đổi chuỗi điểm tích lũy thành số nguyên không âm.
+     */
+    public static int parsePoints(String rawPoints) {
+        String pointsText = rawPoints == null ? "" : rawPoints.trim();
+        if (pointsText.isEmpty()) {
+            return 0;
+        }
+        try {
+            int points = Integer.parseInt(pointsText);
+            if (points < 0) {
+                throw new IllegalArgumentException("Điểm tích lũy không được âm.");
+            }
+            return points;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Điểm tích lũy phải là số nguyên hợp lệ.");
+        }
+    }
+
+    private CustomerInput validateInput() {
+        String fullName;
+        try {
+            fullName = validateFullName(txtFullName.getText());
+        } catch (IllegalArgumentException ex) {
+            showWarning(ex.getMessage());
             txtFullName.requestFocus();
             return null;
         }
 
-        if (!phone.matches("0\\d{9,10}")) {
-            showWarning("Số điện thoại không hợp lệ (cần bắt đầu bằng 0 và gồm 10-11 chữ số).");
+        String phone;
+        try {
+            phone = validatePhone(txtPhone.getText());
+        } catch (IllegalArgumentException ex) {
+            showWarning(ex.getMessage());
             txtPhone.requestFocus();
             return null;
         }
 
-        int points = 0;
-        if (!pointsText.isEmpty()) {
-            try {
-                points = Integer.parseInt(pointsText);
-                if (points < 0) {
-                    showWarning("Điểm tích lũy không được âm.");
-                    txtPoints.requestFocus();
-                    return null;
-                }
-            } catch (NumberFormatException ex) {
-                showWarning("Điểm tích lũy phải là số nguyên hợp lệ.");
-                txtPoints.requestFocus();
-                return null;
-            }
+        int points;
+        try {
+            points = parsePoints(txtPoints.getText());
+        } catch (IllegalArgumentException ex) {
+            showWarning(ex.getMessage());
+            txtPoints.requestFocus();
+            return null;
         }
 
         return new CustomerInput(fullName, phone, points);

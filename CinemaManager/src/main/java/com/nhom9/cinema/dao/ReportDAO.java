@@ -199,6 +199,9 @@ public class ReportDAO {
         if (fromDate == null || toDate == null) {
             throw new IllegalArgumentException("Khoảng ngày thống kê không được để trống.");
         }
+        if (fromDate.getYear() < 1900 || toDate.getYear() > 9998) {
+            throw new IllegalArgumentException("Năm thống kê phải nằm trong khoảng 1900 đến 9998.");
+        }
         if (fromDate.isAfter(toDate)) {
             throw new IllegalArgumentException("'Từ ngày' phải nhỏ hơn hoặc bằng 'Đến ngày'.");
         }

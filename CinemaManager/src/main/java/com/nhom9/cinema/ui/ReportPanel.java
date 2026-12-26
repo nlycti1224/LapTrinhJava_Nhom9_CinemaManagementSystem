@@ -41,7 +41,9 @@ import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.List;
 import java.util.Locale;
 
@@ -66,6 +68,8 @@ public class ReportPanel extends JPanel {
     private static final Color TABLE_SELECTION_BG = new Color(0xDB, 0xEA, 0xFE);
 
     private static final DecimalFormat CURRENCY_FMT;
+    private static final DateTimeFormatter STRICT_DATE_FMT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd").withResolverStyle(ResolverStyle.STRICT);
 
     static {
         DecimalFormatSymbols symbols = new DecimalFormatSymbols(new Locale("vi", "VN"));
@@ -322,28 +326,62 @@ public class ReportPanel extends JPanel {
         btnExport.addActionListener(e -> handleExportReport());
     }
 
+    /**
+     * Phân tích và kiểm tra chặt chẽ ngày nhập vào theo định dạng yyyy-MM-dd.
+     */
+    public static LocalDate parseStrictDate(String rawDate, String fieldLabel) {
+        String text = rawDate == null ? "" : rawDate.trim();
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException(fieldLabel + " không được để trống (định dạng yyyy-MM-dd).");
+        }
+        try {
+            LocalDate parsed = LocalDate.parse(text, STRICT_DATE_FMT);
+            if (parsed.getYear() < 1900 || parsed.getYear() > 9998) {
+                throw new IllegalArgumentException(fieldLabel + " phải có năm trong khoảng 1900 đến 9998.");
+            }
+            return parsed;
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException(
+                    fieldLabel + " không hợp lệ (cần đúng định dạng yyyy-MM-dd và là ngày có thật, ví dụ: 2026-12-01).");
+        }
+    }
+
+    /**
+     * Kiểm tra khoảng ngày lọc hợp lệ (Từ ngày <= Đến ngày).
+     */
+    public static void validateDateRange(LocalDate fromDate, LocalDate toDate) {
+        if (fromDate == null || toDate == null) {
+            throw new IllegalArgumentException("Khoảng ngày thống kê không được để trống.");
+        }
+        if (fromDate.isAfter(toDate)) {
+            throw new IllegalArgumentException("'Từ ngày' phải nhỏ hơn hoặc bằng 'Đến ngày'.");
+        }
+    }
+
     private void handleFilter() {
         LocalDate fromDate;
         LocalDate toDate;
 
         try {
-            fromDate = LocalDate.parse(txtFromDate.getText().trim());
-        } catch (DateTimeParseException ex) {
-            showWarning("Ngày bắt đầu không đúng định dạng yyyy-MM-dd (ví dụ: 2026-12-01).");
+            fromDate = parseStrictDate(txtFromDate.getText(), "Ngày bắt đầu");
+        } catch (IllegalArgumentException ex) {
+            showWarning(ex.getMessage());
             txtFromDate.requestFocus();
             return;
         }
 
         try {
-            toDate = LocalDate.parse(txtToDate.getText().trim());
-        } catch (DateTimeParseException ex) {
-            showWarning("Ngày kết thúc không đúng định dạng yyyy-MM-dd (ví dụ: 2026-12-31).");
+            toDate = parseStrictDate(txtToDate.getText(), "Ngày kết thúc");
+        } catch (IllegalArgumentException ex) {
+            showWarning(ex.getMessage());
             txtToDate.requestFocus();
             return;
         }
 
-        if (fromDate.isAfter(toDate)) {
-            showWarning("'Từ ngày' phải nhỏ hơn hoặc bằng 'Đến ngày'.");
+        try {
+            validateDateRange(fromDate, toDate);
+        } catch (IllegalArgumentException ex) {
+            showWarning(ex.getMessage());
             txtFromDate.requestFocus();
             return;
         }
@@ -354,18 +392,17 @@ public class ReportPanel extends JPanel {
     private void applyStatistics(LocalDate fromDate, LocalDate toDate) {
         tableModel.setRowCount(0);
         try {
-            BigDecimal totalRevenueDecimal = reportDAO.getTotalRevenue(fromDate, toDate);
+            BigDecimal totalRevenue = reportDAO.getTotalRevenue(fromDate, toDate);
             int totalTickets = reportDAO.getTotalTickets(fromDate, toDate);
             String topMovie = reportDAO.getTopMovie(fromDate, toDate);
             List<MovieRevenueRow> rows = reportDAO.getRevenueByMovie(fromDate, toDate);
 
-            long totalRevenue = (totalRevenueDecimal != null) ? totalRevenueDecimal.longValue() : 0L;
-            long maxMovieRevenue = rows.isEmpty() || rows.get(0).getTotalRevenue() == null
-                    ? 0L
-                    : rows.get(0).getTotalRevenue().longValue();
+            BigDecimal maxMovieRevenue = rows.isEmpty() || rows.get(0).getTotalRevenue() == null
+                    ? BigDecimal.ZERO
+                    : rows.get(0).getTotalRevenue();
 
             for (MovieRevenueRow row : rows) {
-                long revenue = (row.getTotalRevenue() != null) ? row.getTotalRevenue().longValue() : BigDecimal.ZERO.longValue();
+                BigDecimal revenue = (row.getTotalRevenue() != null) ? row.getTotalRevenue() : BigDecimal.ZERO;
                 tableModel.addRow(new Object[]{
                         row.getMovieTitle(),
                         row.getShowtimeCount(),
@@ -457,8 +494,9 @@ public class ReportPanel extends JPanel {
         return title.substring(0, 18) + "...";
     }
 
-    private static String formatCurrency(long amount) {
-        return CURRENCY_FMT.format(amount) + " đ";
+    public static String formatCurrency(BigDecimal amount) {
+        BigDecimal safe = amount != null ? amount : BigDecimal.ZERO;
+        return CURRENCY_FMT.format(safe) + " đ";
     }
 
     private JPanel createCardPanel(BorderLayout layout) {
