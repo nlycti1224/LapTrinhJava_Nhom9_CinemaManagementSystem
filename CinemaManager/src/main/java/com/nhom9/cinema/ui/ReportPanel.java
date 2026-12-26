@@ -46,9 +46,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Màn hình Thống kê Doanh thu (Quest JV-05).
+ * Màn hình Thống kê Doanh thu (Quest JV-05 / JV-10).
  * Hiển thị thanh lọc theo khoảng ngày, 3 thẻ KPI Card nổi bật
- * và bảng JTable thống kê doanh thu theo từng phim với dữ liệu mẫu.
+ * và bảng JTable thống kê doanh thu theo từng phim từ SQL Server (CinemaDB).
  */
 public class ReportPanel extends JPanel {
 
@@ -354,22 +354,18 @@ public class ReportPanel extends JPanel {
     private void applyStatistics(LocalDate fromDate, LocalDate toDate) {
         tableModel.setRowCount(0);
         try {
+            BigDecimal totalRevenueDecimal = reportDAO.getTotalRevenue(fromDate, toDate);
+            int totalTickets = reportDAO.getTotalTickets(fromDate, toDate);
+            String topMovie = reportDAO.getTopMovie(fromDate, toDate);
             List<MovieRevenueRow> rows = reportDAO.getRevenueByMovie(fromDate, toDate);
 
-            long totalRevenue = 0;
-            int totalTickets = 0;
-            String topMovie = "Chưa có dữ liệu";
-            long maxMovieRevenue = 0;
+            long totalRevenue = (totalRevenueDecimal != null) ? totalRevenueDecimal.longValue() : 0L;
+            long maxMovieRevenue = rows.isEmpty() || rows.get(0).getTotalRevenue() == null
+                    ? 0L
+                    : rows.get(0).getTotalRevenue().longValue();
 
             for (MovieRevenueRow row : rows) {
                 long revenue = (row.getTotalRevenue() != null) ? row.getTotalRevenue().longValue() : BigDecimal.ZERO.longValue();
-                totalRevenue += revenue;
-                totalTickets += row.getTicketsSold();
-                if (revenue > maxMovieRevenue) {
-                    maxMovieRevenue = revenue;
-                    topMovie = row.getMovieTitle();
-                }
-
                 tableModel.addRow(new Object[]{
                         row.getMovieTitle(),
                         row.getShowtimeCount(),
@@ -424,7 +420,10 @@ public class ReportPanel extends JPanel {
             writer.write(lblPeriodNote.getText() + "\n");
             writer.write("Tổng doanh thu," + lblTotalRevenueValue.getText() + "\n");
             writer.write("Tổng số vé đã bán," + lblTotalTicketsValue.getText() + "\n");
-            writer.write("Phim ăn khách nhất," + lblTopMovieValue.getToolTipText() + "\n\n");
+            String topMovieText = lblTopMovieValue.getToolTipText() != null
+                    ? lblTopMovieValue.getToolTipText()
+                    : lblTopMovieValue.getText();
+            writer.write("Phim ăn khách nhất," + topMovieText + "\n\n");
             writer.write("Tên phim,Số suất chiếu,Số vé bán,Doanh thu\n");
 
             for (int row = 0; row < tableModel.getRowCount(); row++) {
@@ -504,7 +503,7 @@ public class ReportPanel extends JPanel {
         ThemeConfig.apply();
 
         SwingUtilities.invokeLater(() -> {
-            JFrame frame = new JFrame("Demo JV-05 · Thống kê Doanh thu");
+            JFrame frame = new JFrame("JV-10 · Thống kê Doanh thu (SQL Server)");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             frame.setSize(1020, 660);
             frame.setMinimumSize(new Dimension(900, 580));

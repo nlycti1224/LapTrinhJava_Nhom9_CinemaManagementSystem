@@ -39,9 +39,9 @@ import java.util.List;
 import javax.swing.RowFilter;
 
 /**
- * Màn hình Quản lý Khách hàng thành viên (Quest JV-05).
+ * Màn hình Quản lý Khách hàng thành viên (Quest JV-05 / JV-10).
  * Cho phép nhập thông tin khách hàng, tìm kiếm theo SĐT hoặc Họ tên,
- * thực hiện Thêm / Sửa / Xóa / Làm mới trên dữ liệu mẫu trong JTable.
+ * thực hiện Thêm / Sửa / Xóa / Làm mới đồng bộ trực tiếp với SQL Server (CinemaDB).
  */
 public class CustomerPanel extends JPanel {
 
@@ -76,6 +76,7 @@ public class CustomerPanel extends JPanel {
 
     private final CustomerDAO customerDAO = new CustomerDAO();
     private final List<Customer> loadedCustomers = new ArrayList<>();
+    private boolean sqlFiltered = false;
 
     public CustomerPanel() {
         setLayout(new BorderLayout(0, 16));
@@ -282,16 +283,40 @@ public class CustomerPanel extends JPanel {
      * Tải toàn bộ khách hàng thành viên từ SQL Server (dbo.Customers).
      */
     public void reloadData() {
+        sqlFiltered = false;
+        loadCustomersFromList(() -> customerDAO.getAll());
+    }
+
+    private void searchFromDatabase() {
+        String keyword = txtSearch.getText().trim();
+        if (keyword.isEmpty()) {
+            reloadData();
+            return;
+        }
+        sqlFiltered = true;
+        loadCustomersFromList(() -> customerDAO.search(keyword));
+    }
+
+    @FunctionalInterface
+    private interface CustomerLoader {
+        List<Customer> load() throws Exception;
+    }
+
+    private void loadCustomersFromList(CustomerLoader loader) {
         loadedCustomers.clear();
         tableModel.setRowCount(0);
         try {
-            List<Customer> list = customerDAO.getAll();
+            List<Customer> list = loader.load();
             loadedCustomers.addAll(list);
             for (Customer c : list) {
                 String code = String.format("KH%03d", c.getCustomerId());
                 tableModel.addRow(new Object[]{code, c.getFullName(), c.getPhone(), c.getPoints(), resolveTier(c.getPoints())});
             }
-            applySearchFilter();
+            if (!sqlFiltered) {
+                applySearchFilter();
+            } else {
+                rowSorter.setRowFilter(null);
+            }
         } catch (Exception ex) {
             lblTotalCount.setText("Lỗi kết nối SQL Server");
             JOptionPane.showMessageDialog(
@@ -312,21 +337,32 @@ public class CustomerPanel extends JPanel {
             }
         });
 
+        // Nhấn Enter trong ô tìm kiếm -> truy vấn trực tiếp SQL Server qua CustomerDAO.search()
+        txtSearch.addActionListener(e -> searchFromDatabase());
+
         // Lọc dữ liệu trực tiếp khi gõ vào ô tìm kiếm
         txtSearch.getDocument().addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
-                applySearchFilter();
+                if (!sqlFiltered) {
+                    applySearchFilter();
+                }
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
-                applySearchFilter();
+                if (sqlFiltered && txtSearch.getText().trim().isEmpty()) {
+                    reloadData();
+                } else if (!sqlFiltered) {
+                    applySearchFilter();
+                }
             }
 
             @Override
             public void changedUpdate(DocumentEvent e) {
-                applySearchFilter();
+                if (!sqlFiltered) {
+                    applySearchFilter();
+                }
             }
         });
 
@@ -384,11 +420,10 @@ public class CustomerPanel extends JPanel {
             return;
         }
 
-        int modelRow = customerTable.convertRowIndexToModel(viewRow);
-        if (modelRow < 0 || modelRow >= loadedCustomers.size()) {
+        Customer selected = findSelectedCustomer(viewRow);
+        if (selected == null) {
             return;
         }
-        Customer selected = loadedCustomers.get(modelRow);
 
         try {
             if (customerDAO.existsByPhone(input.phone, selected.getCustomerId())) {
@@ -417,11 +452,10 @@ public class CustomerPanel extends JPanel {
             return;
         }
 
-        int modelRow = customerTable.convertRowIndexToModel(viewRow);
-        if (modelRow < 0 || modelRow >= loadedCustomers.size()) {
+        Customer selected = findSelectedCustomer(viewRow);
+        if (selected == null) {
             return;
         }
-        Customer selected = loadedCustomers.get(modelRow);
         int choice = JOptionPane.showConfirmDialog(
                 this,
                 "Bạn có chắc muốn xóa khách hàng \"" + selected.getFullName() + "\"?",
@@ -452,6 +486,26 @@ public class CustomerPanel extends JPanel {
                         "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
             }
         }
+    }
+
+    private Customer findSelectedCustomer(int viewRow) {
+        int modelRow = customerTable.convertRowIndexToModel(viewRow);
+        if (modelRow < 0 || modelRow >= tableModel.getRowCount()) {
+            return null;
+        }
+        String code = String.valueOf(tableModel.getValueAt(modelRow, 0));
+        if (code.startsWith("KH")) {
+            try {
+                int id = Integer.parseInt(code.substring(2));
+                for (Customer c : loadedCustomers) {
+                    if (c.getCustomerId() == id) {
+                        return c;
+                    }
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return modelRow < loadedCustomers.size() ? loadedCustomers.get(modelRow) : null;
     }
 
     private void handleRefresh() {
@@ -611,7 +665,7 @@ public class CustomerPanel extends JPanel {
         ThemeConfig.apply();
 
         SwingUtilities.invokeLater(() -> {
-            JFrame frame = new JFrame("Demo JV-05 · Quản lý Khách hàng thành viên");
+            JFrame frame = new JFrame("JV-10 · Quản lý Khách hàng thành viên (SQL Server)");
             frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
             frame.setSize(980, 650);
             frame.setMinimumSize(new Dimension(880, 560));
