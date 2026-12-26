@@ -1,12 +1,11 @@
 package com.nhom9.cinema.ui;
 
-import com.formdev.flatlaf.FlatLightLaf;
 import com.nhom9.cinema.dao.UserDAO;
 import com.nhom9.cinema.model.User;
+import com.nhom9.cinema.util.ThemeConfig;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 
 /**
  * Màn hình Đăng nhập (NetBeans JFrameForm - hỗ trợ kéo thả trong tab Design).
@@ -205,10 +204,7 @@ public class LoginFrame extends javax.swing.JFrame {
     }//GEN-LAST:event_chkShowPasswordActionPerformed
 
     public static void main(String[] args) {
-        FlatLightLaf.setup();
-        UIManager.put("Button.arc", 10);
-        UIManager.put("Component.arc", 10);
-        UIManager.put("TextComponent.arc", 8);
+        ThemeConfig.apply();
 
         SwingUtilities.invokeLater(() -> {
             new LoginFrame().setVisible(true);

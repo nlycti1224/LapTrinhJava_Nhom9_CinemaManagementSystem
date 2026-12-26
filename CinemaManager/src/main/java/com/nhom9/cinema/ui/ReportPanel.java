@@ -1,6 +1,8 @@
 package com.nhom9.cinema.ui;
 
-import com.formdev.flatlaf.FlatLightLaf;
+import com.nhom9.cinema.dao.ReportDAO;
+import com.nhom9.cinema.dao.ReportDAO.MovieRevenueRow;
+import com.nhom9.cinema.util.ThemeConfig;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -17,7 +19,6 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -35,13 +36,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.OutputStreamWriter;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -87,14 +87,12 @@ public class ReportPanel extends JPanel {
     private JTable reportTable;
     private DefaultTableModel tableModel;
 
-    private final List<MovieStat> baseStats = new ArrayList<>();
+    private final ReportDAO reportDAO = new ReportDAO();
 
     public ReportPanel() {
         setLayout(new BorderLayout(0, 16));
         setBackground(BG_MAIN);
         setBorder(new EmptyBorder(4, 4, 4, 4));
-
-        initBaseMockData();
 
         JPanel topArea = new JPanel();
         topArea.setLayout(new BoxLayout(topArea, BoxLayout.Y_AXIS));
@@ -106,15 +104,37 @@ public class ReportPanel extends JPanel {
         add(topArea, BorderLayout.NORTH);
         add(createTableSection(), BorderLayout.CENTER);
 
-        applyStatistics(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 31), 1.0);
+        reloadData();
         bindEvents();
     }
 
-    private void initBaseMockData() {
-        baseStats.add(new MovieStat("Địa Đạo: Mặt Trời Trong Bóng Tối", 28, 195, 17_550_000L));
-        baseStats.add(new MovieStat("Thám Tử Kiên: Kỳ Án Không Đầu", 24, 152, 13_680_000L));
-        baseStats.add(new MovieStat("Lật Mặt 8: Vòng Tay Nắng", 20, 124, 11_160_000L));
-        baseStats.add(new MovieStat("Doraemon: Nobita và Thế Giới Trong Tranh", 16, 71, 6_360_000L));
+    /**
+     * Tải lại khoảng ngày có dữ liệu vé thực tế từ SQL Server và cập nhật bảng thống kê.
+     */
+    public void reloadData() {
+        LocalDate fromDate;
+        LocalDate toDate;
+        try {
+            LocalDate[] range = reportDAO.getBookedDateRange();
+            if (range != null) {
+                fromDate = range[0];
+                toDate = range[1];
+            } else {
+                LocalDate now = LocalDate.now();
+                fromDate = now.withDayOfMonth(1);
+                toDate = now;
+            }
+            txtFromDate.setText(fromDate.toString());
+            txtToDate.setText(toDate.toString());
+            applyStatistics(fromDate, toDate);
+        } catch (Exception ex) {
+            lblTotalRevenueValue.setText("0 đ");
+            lblTotalTicketsValue.setText("0 vé");
+            lblTopMovieValue.setText("Lỗi SQL");
+            lblTopMovieValue.setToolTipText(ex.getMessage());
+            lblTopMovieSub.setText("Không thể kết nối CSDL");
+            lblPeriodNote.setText("Lỗi tải dữ liệu SQL Server");
+        }
     }
 
     /**
@@ -328,46 +348,56 @@ public class ReportPanel extends JPanel {
             return;
         }
 
-        // Tính hệ số minh họa dựa trên số ngày trong khoảng lọc (chuẩn 31 ngày = 1.0)
-        long days = ChronoUnit.DAYS.between(fromDate, toDate) + 1;
-        double scale = Math.max(0.15, Math.min(2.5, days / 31.0));
-        applyStatistics(fromDate, toDate, scale);
+        applyStatistics(fromDate, toDate);
     }
 
-    private void applyStatistics(LocalDate fromDate, LocalDate toDate, double scale) {
+    private void applyStatistics(LocalDate fromDate, LocalDate toDate) {
         tableModel.setRowCount(0);
+        try {
+            List<MovieRevenueRow> rows = reportDAO.getRevenueByMovie(fromDate, toDate);
 
-        long totalRevenue = 0;
-        int totalTickets = 0;
-        String topMovie = "---";
-        long maxMovieRevenue = -1;
+            long totalRevenue = 0;
+            int totalTickets = 0;
+            String topMovie = "Chưa có dữ liệu";
+            long maxMovieRevenue = 0;
 
-        for (MovieStat stat : baseStats) {
-            int shows = Math.max(1, (int) Math.round(stat.shows * scale));
-            int tickets = Math.max(1, (int) Math.round(stat.tickets * scale));
-            long revenue = Math.round((stat.revenue * scale) / 10_000.0) * 10_000L;
+            for (MovieRevenueRow row : rows) {
+                long revenue = (row.getTotalRevenue() != null) ? row.getTotalRevenue().longValue() : BigDecimal.ZERO.longValue();
+                totalRevenue += revenue;
+                totalTickets += row.getTicketsSold();
+                if (revenue > maxMovieRevenue) {
+                    maxMovieRevenue = revenue;
+                    topMovie = row.getMovieTitle();
+                }
 
-            totalRevenue += revenue;
-            totalTickets += tickets;
-            if (revenue > maxMovieRevenue) {
-                maxMovieRevenue = revenue;
-                topMovie = stat.title;
+                tableModel.addRow(new Object[]{
+                        row.getMovieTitle(),
+                        row.getShowtimeCount(),
+                        row.getTicketsSold(),
+                        formatCurrency(revenue)
+                });
             }
 
-            tableModel.addRow(new Object[]{
-                    stat.title,
-                    shows,
-                    tickets,
-                    formatCurrency(revenue)
-            });
+            lblTotalRevenueValue.setText(formatCurrency(totalRevenue));
+            lblTotalTicketsValue.setText(CURRENCY_FMT.format(totalTickets) + " vé");
+            if (rows.isEmpty()) {
+                lblTopMovieValue.setText("Chưa có dữ liệu");
+                lblTopMovieValue.setToolTipText("Không có vé nào trong khoảng ngày đã chọn");
+                lblTopMovieSub.setText("Doanh thu: 0 đ");
+            } else {
+                lblTopMovieValue.setText(shortenForKpi(topMovie));
+                lblTopMovieValue.setToolTipText(topMovie);
+                lblTopMovieSub.setText("Doanh thu: " + formatCurrency(maxMovieRevenue));
+            }
+            lblPeriodNote.setText("Kỳ báo cáo: " + fromDate + " đến " + toDate + " (dữ liệu SQL)");
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể truy vấn báo cáo doanh thu từ SQL Server:\n" + ex.getMessage(),
+                    "Lỗi SQL",
+                    JOptionPane.ERROR_MESSAGE
+            );
         }
-
-        lblTotalRevenueValue.setText(formatCurrency(totalRevenue));
-        lblTotalTicketsValue.setText(CURRENCY_FMT.format(totalTickets) + " vé");
-        lblTopMovieValue.setText(shortenForKpi(topMovie));
-        lblTopMovieValue.setToolTipText(topMovie);
-        lblTopMovieSub.setText("Doanh thu: " + formatCurrency(maxMovieRevenue));
-        lblPeriodNote.setText("Kỳ báo cáo: " + fromDate + " đến " + toDate);
     }
 
     private void handleExportReport() {
@@ -467,28 +497,11 @@ public class ReportPanel extends JPanel {
         JOptionPane.showMessageDialog(this, message, "Thông báo", JOptionPane.WARNING_MESSAGE);
     }
 
-    private static final class MovieStat {
-        final String title;
-        final int shows;
-        final int tickets;
-        final long revenue;
-
-        MovieStat(String title, int shows, int tickets, long revenue) {
-            this.title = title;
-            this.shows = shows;
-            this.tickets = tickets;
-            this.revenue = revenue;
-        }
-    }
-
     /**
      * Hàm main chạy thử độc lập ReportPanel với FlatLightLaf.
      */
     public static void main(String[] args) {
-        FlatLightLaf.setup();
-        UIManager.put("Button.arc", 10);
-        UIManager.put("Component.arc", 10);
-        UIManager.put("TextComponent.arc", 8);
+        ThemeConfig.apply();
 
         SwingUtilities.invokeLater(() -> {
             JFrame frame = new JFrame("Demo JV-05 · Thống kê Doanh thu");

@@ -1,14 +1,13 @@
 package com.nhom9.cinema.ui;
 
-import com.formdev.flatlaf.FlatLightLaf;
 import com.nhom9.cinema.model.User;
+import com.nhom9.cinema.util.ThemeConfig;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import java.awt.CardLayout;
 import java.awt.Color;
@@ -179,6 +178,12 @@ public class MainFrame extends javax.swing.JFrame {
 
         if (CARD_SHOWTIMES.equals(cardKey) && showtimePanel != null) {
             showtimePanel.reloadData();
+        } else if (CARD_TICKETING.equals(cardKey) && ticketPanel != null) {
+            ticketPanel.reloadData();
+        } else if (CARD_CUSTOMERS.equals(cardKey) && customerPanel != null) {
+            customerPanel.reloadData();
+        } else if (CARD_REPORTS.equals(cardKey) && reportPanel != null) {
+            reportPanel.reloadData();
         }
     }
 
@@ -427,10 +432,7 @@ public class MainFrame extends javax.swing.JFrame {
     }//GEN-LAST:event_btnLogoutActionPerformed
 
     public static void main(String[] args) {
-        FlatLightLaf.setup();
-        UIManager.put("Button.arc", 10);
-        UIManager.put("Component.arc", 10);
-        UIManager.put("TextComponent.arc", 8);
+        ThemeConfig.apply();
 
         SwingUtilities.invokeLater(() -> {
             new LoginFrame().setVisible(true);

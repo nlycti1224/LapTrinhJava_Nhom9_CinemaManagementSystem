@@ -1,6 +1,8 @@
 package com.nhom9.cinema.ui;
 
-import com.formdev.flatlaf.FlatLightLaf;
+import com.nhom9.cinema.dao.CustomerDAO;
+import com.nhom9.cinema.model.Customer;
+import com.nhom9.cinema.util.ThemeConfig;
 
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -16,7 +18,6 @@ import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
 import javax.swing.border.EmptyBorder;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -73,7 +74,8 @@ public class CustomerPanel extends JPanel {
     private DefaultTableModel tableModel;
     private TableRowSorter<DefaultTableModel> rowSorter;
 
-    private int nextCustomerNumber = 6;
+    private final CustomerDAO customerDAO = new CustomerDAO();
+    private final List<Customer> loadedCustomers = new ArrayList<>();
 
     public CustomerPanel() {
         setLayout(new BorderLayout(0, 16));
@@ -83,7 +85,7 @@ public class CustomerPanel extends JPanel {
         add(createTopSection(), BorderLayout.NORTH);
         add(createTableCard(), BorderLayout.CENTER);
 
-        loadSampleData();
+        reloadData();
         bindEvents();
     }
 
@@ -277,19 +279,27 @@ public class CustomerPanel extends JPanel {
     }
 
     /**
-     * Nạp 5 khách hàng mẫu minh họa (chưa kết nối SQL).
+     * Tải toàn bộ khách hàng thành viên từ SQL Server (dbo.Customers).
      */
-    private void loadSampleData() {
-        Object[][] sampleRows = {
-                {"KH001", "Nguyễn Văn An", "0912345678", 1250, resolveTier(1250)},
-                {"KH002", "Trần Thị Bích Ngọc", "0987654321", 840, resolveTier(840)},
-                {"KH003", "Lê Hoàng Minh", "0905112233", 2300, resolveTier(2300)},
-                {"KH004", "Phạm Thu Hà", "0938445566", 450, resolveTier(450)},
-                {"KH005", "Võ Quốc Khánh", "0979889900", 1680, resolveTier(1680)}
-        };
-
-        for (Object[] row : sampleRows) {
-            tableModel.addRow(row);
+    public void reloadData() {
+        loadedCustomers.clear();
+        tableModel.setRowCount(0);
+        try {
+            List<Customer> list = customerDAO.getAll();
+            loadedCustomers.addAll(list);
+            for (Customer c : list) {
+                String code = String.format("KH%03d", c.getCustomerId());
+                tableModel.addRow(new Object[]{code, c.getFullName(), c.getPhone(), c.getPoints(), resolveTier(c.getPoints())});
+            }
+            applySearchFilter();
+        } catch (Exception ex) {
+            lblTotalCount.setText("Lỗi kết nối SQL Server");
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể tải danh sách khách hàng từ SQL Server:\n" + ex.getMessage(),
+                    "Lỗi SQL",
+                    JOptionPane.ERROR_MESSAGE
+            );
         }
         updateTotalCountLabel();
     }
@@ -343,22 +353,23 @@ public class CustomerPanel extends JPanel {
             return;
         }
 
-        // Kiểm tra trùng SĐT trên dữ liệu hiện tại
-        for (int i = 0; i < tableModel.getRowCount(); i++) {
-            String existingPhone = String.valueOf(tableModel.getValueAt(i, 2));
-            if (existingPhone.equals(input.phone)) {
-                showWarning("Số điện thoại này đã tồn tại trong danh sách!");
+        try {
+            if (customerDAO.existsByPhone(input.phone, null)) {
+                showWarning("Số điện thoại này đã tồn tại trong CSDL!");
                 txtPhone.requestFocus();
                 return;
             }
-        }
 
-        String code = String.format("KH%03d", nextCustomerNumber++);
-        tableModel.addRow(new Object[]{code, input.fullName, input.phone, input.points, resolveTier(input.points)});
-        clearFormFields();
-        updateTotalCountLabel();
-        JOptionPane.showMessageDialog(this, "Đã thêm khách hàng " + input.fullName + " (" + code + ").",
-                "Thành công", JOptionPane.INFORMATION_MESSAGE);
+            Customer inserted = customerDAO.insert(new Customer(0, input.fullName, input.phone, input.points));
+            String code = String.format("KH%03d", inserted.getCustomerId());
+            clearFormFields();
+            reloadData();
+            JOptionPane.showMessageDialog(this, "Đã thêm khách hàng " + input.fullName + " (" + code + ").",
+                    "Thành công", JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Lỗi thêm khách hàng: " + ex.getMessage(),
+                    "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
+        }
     }
 
     private void handleEditCustomer() {
@@ -374,21 +385,29 @@ public class CustomerPanel extends JPanel {
         }
 
         int modelRow = customerTable.convertRowIndexToModel(viewRow);
-        for (int i = 0; i < tableModel.getRowCount(); i++) {
-            if (i != modelRow && String.valueOf(tableModel.getValueAt(i, 2)).equals(input.phone)) {
+        if (modelRow < 0 || modelRow >= loadedCustomers.size()) {
+            return;
+        }
+        Customer selected = loadedCustomers.get(modelRow);
+
+        try {
+            if (customerDAO.existsByPhone(input.phone, selected.getCustomerId())) {
                 showWarning("Số điện thoại này đang thuộc về khách hàng khác!");
                 txtPhone.requestFocus();
                 return;
             }
+
+            selected.setFullName(input.fullName);
+            selected.setPhone(input.phone);
+            selected.setPoints(input.points);
+            customerDAO.update(selected);
+            reloadData();
+            JOptionPane.showMessageDialog(this, "Đã cập nhật thông tin khách hàng.",
+                    "Thành công", JOptionPane.INFORMATION_MESSAGE);
+        } catch (Exception ex) {
+            JOptionPane.showMessageDialog(this, "Lỗi cập nhật khách hàng: " + ex.getMessage(),
+                    "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
         }
-
-        tableModel.setValueAt(input.fullName, modelRow, 1);
-        tableModel.setValueAt(input.phone, modelRow, 2);
-        tableModel.setValueAt(input.points, modelRow, 3);
-        tableModel.setValueAt(resolveTier(input.points), modelRow, 4);
-
-        JOptionPane.showMessageDialog(this, "Đã cập nhật thông tin khách hàng.",
-                "Thành công", JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void handleDeleteCustomer() {
@@ -399,19 +418,39 @@ public class CustomerPanel extends JPanel {
         }
 
         int modelRow = customerTable.convertRowIndexToModel(viewRow);
-        String name = String.valueOf(tableModel.getValueAt(modelRow, 1));
+        if (modelRow < 0 || modelRow >= loadedCustomers.size()) {
+            return;
+        }
+        Customer selected = loadedCustomers.get(modelRow);
         int choice = JOptionPane.showConfirmDialog(
                 this,
-                "Bạn có chắc muốn xóa khách hàng \"" + name + "\"?",
+                "Bạn có chắc muốn xóa khách hàng \"" + selected.getFullName() + "\"?",
                 "Xác nhận xóa",
                 JOptionPane.YES_NO_OPTION,
                 JOptionPane.WARNING_MESSAGE
         );
 
         if (choice == JOptionPane.YES_OPTION) {
-            tableModel.removeRow(modelRow);
-            clearFormFields();
-            updateTotalCountLabel();
+            try {
+                customerDAO.delete(selected.getCustomerId());
+                clearFormFields();
+                reloadData();
+            } catch (java.sql.SQLException ex) {
+                if (ex.getErrorCode() == 547) {
+                    JOptionPane.showMessageDialog(
+                            this,
+                            "Không thể xóa khách hàng \"" + selected.getFullName() + "\" vì đã có vé giao dịch trong hệ thống.",
+                            "Ràng buộc dữ liệu",
+                            JOptionPane.WARNING_MESSAGE
+                    );
+                } else {
+                    JOptionPane.showMessageDialog(this, "Lỗi xóa khách hàng: " + ex.getMessage(),
+                            "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
+                }
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, "Lỗi xóa khách hàng: " + ex.getMessage(),
+                        "Lỗi SQL", JOptionPane.ERROR_MESSAGE);
+            }
         }
     }
 
@@ -420,7 +459,7 @@ public class CustomerPanel extends JPanel {
         txtSearch.setText("");
         rowSorter.setRowFilter(null);
         customerTable.clearSelection();
-        updateTotalCountLabel();
+        reloadData();
     }
 
     private void applySearchFilter() {
@@ -569,10 +608,7 @@ public class CustomerPanel extends JPanel {
      * Hàm main chạy thử độc lập CustomerPanel với FlatLightLaf.
      */
     public static void main(String[] args) {
-        FlatLightLaf.setup();
-        UIManager.put("Button.arc", 10);
-        UIManager.put("Component.arc", 10);
-        UIManager.put("TextComponent.arc", 8);
+        ThemeConfig.apply();
 
         SwingUtilities.invokeLater(() -> {
             JFrame frame = new JFrame("Demo JV-05 · Quản lý Khách hàng thành viên");
