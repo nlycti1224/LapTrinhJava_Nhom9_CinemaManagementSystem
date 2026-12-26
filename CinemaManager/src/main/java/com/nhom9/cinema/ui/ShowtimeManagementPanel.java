@@ -6,6 +6,7 @@ import com.nhom9.cinema.dao.ShowtimeDAO;
 import com.nhom9.cinema.model.Movie;
 import com.nhom9.cinema.model.Room;
 import com.nhom9.cinema.model.Showtime;
+import com.nhom9.cinema.util.ThemeConfig;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.LocalDate;
@@ -13,10 +14,14 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import javax.swing.JOptionPane;
+import javax.swing.JSpinner;
+import javax.swing.SpinnerNumberModel;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
@@ -26,8 +31,11 @@ import javax.swing.table.TableRowSorter;
 public class ShowtimeManagementPanel extends javax.swing.JPanel {
 
     private static final NumberFormat CURRENCY_FMT = NumberFormat.getInstance(new Locale("vi", "VN"));
-    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
-    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm");
+    private static final BigDecimal MAX_PRICE = new BigDecimal("99999999");
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+            .withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter TIME_FMT = DateTimeFormatter.ofPattern("HH:mm")
+            .withResolverStyle(ResolverStyle.STRICT);
 
     private final ShowtimeDAO showtimeDAO = new ShowtimeDAO();
     private final MovieDAO movieDAO = new MovieDAO();
@@ -41,8 +49,22 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
 
     public ShowtimeManagementPanel() {
         initComponents();
+        spnGiaVe.setModel(new SpinnerNumberModel(120000, 0, 99999999, 5000));
+        cboTrangThai.setEnabled(false);
+        cboTrangThai.setToolTipText("Trạng thái tự động tính theo ngày giờ chiếu");
+        txtLocNgay.putClientProperty("JTextField.placeholderText", "dd/MM/yyyy");
+        txtNgayChieu.putClientProperty("JTextField.placeholderText", "dd/MM/yyyy");
+        txtGioBatDau.putClientProperty("JTextField.placeholderText", "HH:mm");
+        txtTimKiem.putClientProperty("JTextField.placeholderText", "Tìm phim / phòng...");
         tableModel = (DefaultTableModel) tblSuatChieu.getModel();
         rowSorter = new TableRowSorter<>(tableModel);
+        rowSorter.setComparator(0, Comparator.comparingInt(o -> {
+            try {
+                return Integer.parseInt(String.valueOf(o).trim());
+            } catch (NumberFormatException ex) {
+                return Integer.MAX_VALUE;
+            }
+        }));
         tblSuatChieu.setRowSorter(rowSorter);
         txtNgayChieu.setText(LocalDate.now().format(DATE_FMT));
         reloadData();
@@ -157,17 +179,81 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         return digits.isEmpty() ? 120000 : Integer.parseInt(digits);
     }
 
-    private LocalDateTime parseStartDateTime(String dateStr, String timeStr) {
-        if (dateStr.isEmpty() || timeStr.isEmpty()) {
+    public static LocalDateTime parseStartDateTime(String dateStr, String timeStr) {
+        String d = dateStr == null ? "" : dateStr.trim();
+        String t = timeStr == null ? "" : timeStr.trim();
+        if (d.isEmpty() || t.isEmpty()) {
             throw new IllegalArgumentException("Vui lòng nhập Ngày chiếu (dd/MM/yyyy) và Giờ bắt đầu (HH:mm)!");
         }
+        LocalDate date;
         try {
-            LocalDate date = LocalDate.parse(dateStr, DATE_FMT);
-            LocalTime time = LocalTime.parse(timeStr, TIME_FMT);
-            return LocalDateTime.of(date, time);
+            date = LocalDate.parse(d, DATE_FMT);
         } catch (DateTimeParseException ex) {
-            throw new IllegalArgumentException("Định dạng ngày/giờ không hợp lệ! Dùng dd/MM/yyyy và HH:mm (VD: 25/12/2026 và 18:30).");
+            throw new IllegalArgumentException("Ngày chiếu không hợp lệ! Dùng định dạng dd/MM/yyyy (VD: 25/12/2026).");
         }
+        LocalTime time;
+        try {
+            time = LocalTime.parse(t, TIME_FMT);
+        } catch (DateTimeParseException ex) {
+            throw new IllegalArgumentException("Giờ bắt đầu không hợp lệ! Dùng định dạng HH:mm (00:00 - 23:59, VD: 18:30).");
+        }
+        return LocalDateTime.of(date, time);
+    }
+
+    public static BigDecimal parseTicketPrice(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập Giá vé (VNĐ)!");
+        }
+        String cleaned = raw.trim()
+                .replaceAll("(?i)\\s*(vnđ|vnd|đ)$", "")
+                .replaceAll("\\s+", "");
+        if (cleaned.isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập Giá vé (VNĐ)!");
+        }
+        if (cleaned.startsWith("-")) {
+            throw new IllegalArgumentException("Giá vé không được âm (phải lớn hơn 0)!");
+        }
+        if (!cleaned.matches("^[0-9]+$") && !cleaned.matches("^[0-9]{1,3}([.,][0-9]{3})+$")) {
+            throw new IllegalArgumentException("Giá vé không hợp lệ! Vui lòng nhập số nguyên dương (VD: 120000).");
+        }
+        String digits = cleaned.replace(".", "").replace(",", "");
+        BigDecimal value = new BigDecimal(digits);
+        if (value.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Giá vé phải lớn hơn 0!");
+        }
+        if (value.compareTo(MAX_PRICE) > 0) {
+            throw new IllegalArgumentException("Giá vé vượt quá giới hạn cho phép!");
+        }
+        return value;
+    }
+
+    private String getSpinnerText(JSpinner spinner) {
+        if (spinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
+            return editor.getTextField().getText();
+        }
+        return String.valueOf(spinner.getValue());
+    }
+
+    private void refreshCurrentView() {
+        String ngay = txtLocNgay.getText().trim();
+        LocalDate date = null;
+        if (!ngay.isEmpty()) {
+            try {
+                date = LocalDate.parse(ngay, DATE_FMT);
+            } catch (DateTimeParseException ex) {
+                reloadData();
+                return;
+            }
+        }
+        int movieFilterIdx = cboLocPhim.getSelectedIndex();
+        Integer movieId = (movieFilterIdx > 0 && movieFilterIdx - 1 < movieList.size())
+                ? movieList.get(movieFilterIdx - 1).getMovieId()
+                : null;
+        int roomFilterIdx = cboLocPhong.getSelectedIndex();
+        Integer roomId = (roomFilterIdx > 0 && roomFilterIdx - 1 < roomList.size())
+                ? roomList.get(roomFilterIdx - 1).getRoomId()
+                : null;
+        loadShowtimes(date, movieId, roomId, txtTimKiem.getText().trim());
     }
 
     private void clearForm() {
@@ -519,7 +605,7 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         cboPhong.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 2)));
         txtNgayChieu.setText(String.valueOf(tableModel.getValueAt(modelRow, 3)));
         txtGioBatDau.setText(String.valueOf(tableModel.getValueAt(modelRow, 4)));
-        int price = Math.max(30000, Math.min(500000, parsePrice(String.valueOf(tableModel.getValueAt(modelRow, 5)))));
+        int price = Math.max(0, Math.min(99999999, parsePrice(String.valueOf(tableModel.getValueAt(modelRow, 5)))));
         spnGiaVe.setValue(price);
         cboTrangThai.setSelectedItem(String.valueOf(tableModel.getValueAt(modelRow, 6)));
     }//GEN-LAST:event_tblSuatChieuMouseClicked
@@ -533,16 +619,17 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         }
         try {
             LocalDateTime startTime = parseStartDateTime(
-                    txtNgayChieu.getText().trim(),
-                    txtGioBatDau.getText().trim()
+                    txtNgayChieu.getText(),
+                    txtGioBatDau.getText()
             );
             int movieId = movieList.get(movieIdx).getMovieId();
             int roomId = roomList.get(roomIdx).getRoomId();
-            BigDecimal giaVe = BigDecimal.valueOf((Integer) spnGiaVe.getValue());
+            BigDecimal giaVe = parseTicketPrice(getSpinnerText(spnGiaVe));
+            spnGiaVe.setValue(giaVe.intValue());
 
             Showtime showtime = new Showtime(0, movieId, roomId, startTime, giaVe);
             showtimeDAO.insert(showtime);
-            btnLocActionPerformed(null);
+            refreshCurrentView();
             clearForm();
             JOptionPane.showMessageDialog(this, "Đã thêm suất chiếu thành công (ID: " + showtime.getShowtimeId() + ")!");
         } catch (IllegalArgumentException | IllegalStateException ex) {
@@ -567,16 +654,17 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         try {
             int showtimeId = Integer.parseInt(idText);
             LocalDateTime startTime = parseStartDateTime(
-                    txtNgayChieu.getText().trim(),
-                    txtGioBatDau.getText().trim()
+                    txtNgayChieu.getText(),
+                    txtGioBatDau.getText()
             );
             int movieId = movieList.get(movieIdx).getMovieId();
             int roomId = roomList.get(roomIdx).getRoomId();
-            BigDecimal giaVe = BigDecimal.valueOf((Integer) spnGiaVe.getValue());
+            BigDecimal giaVe = parseTicketPrice(getSpinnerText(spnGiaVe));
+            spnGiaVe.setValue(giaVe.intValue());
 
             Showtime showtime = new Showtime(showtimeId, movieId, roomId, startTime, giaVe);
             if (showtimeDAO.update(showtime)) {
-                btnLocActionPerformed(null);
+                refreshCurrentView();
                 JOptionPane.showMessageDialog(this, "Cập nhật suất chiếu thành công!");
             } else {
                 JOptionPane.showMessageDialog(this, "Không tìm thấy suất chiếu để cập nhật!", "Thông báo", JOptionPane.WARNING_MESSAGE);
@@ -601,7 +689,7 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
         try {
             int showtimeId = Integer.parseInt(idText);
             if (showtimeDAO.delete(showtimeId)) {
-                btnLocActionPerformed(null);
+                refreshCurrentView();
                 clearForm();
                 JOptionPane.showMessageDialog(this, "Đã hủy suất chiếu thành công!");
             } else {
@@ -619,7 +707,7 @@ public class ShowtimeManagementPanel extends javax.swing.JPanel {
     }//GEN-LAST:event_btnLamMoiActionPerformed
 
     public static void main(String[] args) {
-        com.formdev.flatlaf.FlatLightLaf.setup();
+        ThemeConfig.apply();
         javax.swing.SwingUtilities.invokeLater(() -> {
             javax.swing.JFrame frame = new javax.swing.JFrame("Quản lý Suất chiếu");
             frame.setDefaultCloseOperation(javax.swing.JFrame.EXIT_ON_CLOSE);

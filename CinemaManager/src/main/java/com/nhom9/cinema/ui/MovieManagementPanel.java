@@ -2,12 +2,15 @@ package com.nhom9.cinema.ui;
 
 import com.nhom9.cinema.dao.MovieDAO;
 import com.nhom9.cinema.model.Movie;
+import com.nhom9.cinema.util.ThemeConfig;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import javax.swing.JOptionPane;
+import javax.swing.JSpinner;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
@@ -17,6 +20,7 @@ import javax.swing.table.TableRowSorter;
 public class MovieManagementPanel extends javax.swing.JPanel {
 
     private static final NumberFormat CURRENCY_FMT = NumberFormat.getInstance(new Locale("vi", "VN"));
+    private static final BigDecimal MAX_PRICE = new BigDecimal("99999999");
 
     private final MovieDAO movieDAO = new MovieDAO();
     private DefaultTableModel tableModel;
@@ -28,8 +32,19 @@ public class MovieManagementPanel extends javax.swing.JPanel {
         tblPhim.getColumnModel().getColumn(4).setHeaderValue("Giá cơ bản (VNĐ)");
         tblPhim.getTableHeader().repaint();
         cboTheLoai.setEditable(true);
+        txtDaoDien.setText("80000");
+        txtTenPhim.putClientProperty("JTextField.placeholderText", "Nhập tên phim...");
+        txtDaoDien.putClientProperty("JTextField.placeholderText", "VD: 80000");
+        txtTimKiem.putClientProperty("JTextField.placeholderText", "Tìm theo mã, tên, thể loại...");
         tableModel = (DefaultTableModel) tblPhim.getModel();
         rowSorter = new TableRowSorter<>(tableModel);
+        rowSorter.setComparator(0, Comparator.comparingInt(o -> {
+            try {
+                return Integer.parseInt(String.valueOf(o).trim());
+            } catch (NumberFormatException ex) {
+                return Integer.MAX_VALUE;
+            }
+        }));
         tblPhim.setRowSorter(rowSorter);
         reloadData();
     }
@@ -72,19 +87,69 @@ public class MovieManagementPanel extends javax.swing.JPanel {
         return CURRENCY_FMT.format(price.longValue()) + "đ";
     }
 
-    private BigDecimal parsePrice(String raw) {
+    public static BigDecimal parseBasePrice(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
-            return new BigDecimal("80000");
+            throw new IllegalArgumentException("Vui lòng nhập Giá cơ bản (VNĐ)!");
         }
-        String digits = raw.replaceAll("[^0-9]", "");
-        if (digits.isEmpty()) {
-            throw new IllegalArgumentException("Giá cơ bản không hợp lệ! Vui lòng nhập số (VD: 80000).");
+        String cleaned = raw.trim()
+                .replaceAll("(?i)\\s*(vnđ|vnd|đ)$", "")
+                .replaceAll("\\s+", "");
+        if (cleaned.isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập Giá cơ bản (VNĐ)!");
         }
+        if (cleaned.startsWith("-")) {
+            throw new IllegalArgumentException("Giá cơ bản không được âm (phải lớn hơn 0)!");
+        }
+        if (!cleaned.matches("^[0-9]+$") && !cleaned.matches("^[0-9]{1,3}([.,][0-9]{3})+$")) {
+            throw new IllegalArgumentException("Giá cơ bản không hợp lệ! Vui lòng chỉ nhập số nguyên dương (VD: 80000).");
+        }
+        String digits = cleaned.replace(".", "").replace(",", "");
         BigDecimal value = new BigDecimal(digits);
         if (value.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("Giá cơ bản phải lớn hơn 0!");
         }
+        if (value.compareTo(MAX_PRICE) > 0) {
+            throw new IllegalArgumentException("Giá cơ bản vượt quá giới hạn cho phép!");
+        }
         return value;
+    }
+
+    public static int parseDuration(String raw) {
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập Thời lượng phim!");
+        }
+        String cleaned = raw.trim();
+        int value;
+        try {
+            value = Integer.parseInt(cleaned);
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("Thời lượng phim phải là số nguyên hợp lệ!");
+        }
+        if (value <= 0) {
+            throw new IllegalArgumentException("Thời lượng phim phải lớn hơn 0 phút (không được âm hoặc bằng 0)!");
+        }
+        if (value > 600) {
+            throw new IllegalArgumentException("Thời lượng phim tối đa 600 phút!");
+        }
+        return value;
+    }
+
+    private String getSpinnerText(JSpinner spinner) {
+        if (spinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
+            return editor.getTextField().getText();
+        }
+        return String.valueOf(spinner.getValue());
+    }
+
+    private String getSelectedGenre() {
+        Object item = cboTheLoai.isEditable()
+                ? cboTheLoai.getEditor().getItem()
+                : cboTheLoai.getSelectedItem();
+        String genre = item == null ? "" : item.toString().trim();
+        if (genre.isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng chọn hoặc nhập Thể loại phim!");
+        }
+        return genre;
     }
 
     private void clearForm() {
@@ -347,10 +412,10 @@ public class MovieManagementPanel extends javax.swing.JPanel {
             return;
         }
         try {
-            Object genreObj = cboTheLoai.getSelectedItem();
-            String theLoai = genreObj == null ? "" : genreObj.toString().trim();
-            int thoiLuong = (Integer) spnThoiLuong.getValue();
-            BigDecimal giaCoBan = parsePrice(txtDaoDien.getText().trim());
+            String theLoai = getSelectedGenre();
+            int thoiLuong = parseDuration(getSpinnerText(spnThoiLuong));
+            spnThoiLuong.setValue(thoiLuong);
+            BigDecimal giaCoBan = parseBasePrice(txtDaoDien.getText());
             String trangThai = String.valueOf(cboTrangThai.getSelectedItem());
 
             Movie movie = new Movie(0, tenPhim, theLoai, thoiLuong, giaCoBan, trangThai);
@@ -358,7 +423,7 @@ public class MovieManagementPanel extends javax.swing.JPanel {
             loadMovies(txtTimKiem.getText().trim());
             clearForm();
             JOptionPane.showMessageDialog(this, "Đã thêm phim mới thành công (ID: " + movie.getMovieId() + ")!");
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | IllegalStateException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Dữ liệu không hợp lệ", JOptionPane.WARNING_MESSAGE);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Thêm phim thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
@@ -378,10 +443,10 @@ public class MovieManagementPanel extends javax.swing.JPanel {
         }
         try {
             int movieId = Integer.parseInt(idText);
-            Object genreObj = cboTheLoai.getSelectedItem();
-            String theLoai = genreObj == null ? "" : genreObj.toString().trim();
-            int thoiLuong = (Integer) spnThoiLuong.getValue();
-            BigDecimal giaCoBan = parsePrice(txtDaoDien.getText().trim());
+            String theLoai = getSelectedGenre();
+            int thoiLuong = parseDuration(getSpinnerText(spnThoiLuong));
+            spnThoiLuong.setValue(thoiLuong);
+            BigDecimal giaCoBan = parseBasePrice(txtDaoDien.getText());
             String trangThai = String.valueOf(cboTrangThai.getSelectedItem());
 
             Movie movie = new Movie(movieId, tenPhim, theLoai, thoiLuong, giaCoBan, trangThai);
@@ -391,7 +456,7 @@ public class MovieManagementPanel extends javax.swing.JPanel {
             } else {
                 JOptionPane.showMessageDialog(this, "Không tìm thấy phim để cập nhật!", "Thông báo", JOptionPane.WARNING_MESSAGE);
             }
-        } catch (IllegalArgumentException ex) {
+        } catch (IllegalArgumentException | IllegalStateException ex) {
             JOptionPane.showMessageDialog(this, ex.getMessage(), "Dữ liệu không hợp lệ", JOptionPane.WARNING_MESSAGE);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Cập nhật phim thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
@@ -429,7 +494,7 @@ public class MovieManagementPanel extends javax.swing.JPanel {
     }//GEN-LAST:event_btnLamMoiActionPerformed
 
     public static void main(String[] args) {
-        com.formdev.flatlaf.FlatLightLaf.setup();
+        ThemeConfig.apply();
         javax.swing.SwingUtilities.invokeLater(() -> {
             javax.swing.JFrame frame = new javax.swing.JFrame("Quản lý Phim");
             frame.setDefaultCloseOperation(javax.swing.JFrame.EXIT_ON_CLOSE);

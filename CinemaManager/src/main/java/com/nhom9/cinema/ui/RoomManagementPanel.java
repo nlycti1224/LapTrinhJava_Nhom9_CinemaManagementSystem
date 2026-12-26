@@ -2,9 +2,12 @@ package com.nhom9.cinema.ui;
 
 import com.nhom9.cinema.dao.RoomDAO;
 import com.nhom9.cinema.model.Room;
+import com.nhom9.cinema.util.ThemeConfig;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import javax.swing.JOptionPane;
+import javax.swing.JSpinner;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.TableRowSorter;
 
@@ -19,8 +22,17 @@ public class RoomManagementPanel extends javax.swing.JPanel {
 
     public RoomManagementPanel() {
         initComponents();
+        txtTenPhong.putClientProperty("JTextField.placeholderText", "VD: Phòng chiếu 3");
+        txtTimKiem.putClientProperty("JTextField.placeholderText", "Tìm theo mã, tên, số ghế...");
         tableModel = (DefaultTableModel) tblPhong.getModel();
         rowSorter = new TableRowSorter<>(tableModel);
+        rowSorter.setComparator(0, Comparator.comparingInt(o -> {
+            try {
+                return Integer.parseInt(String.valueOf(o).trim());
+            } catch (NumberFormatException ex) {
+                return Integer.MAX_VALUE;
+            }
+        }));
         tblPhong.setRowSorter(rowSorter);
         reloadData();
     }
@@ -81,6 +93,32 @@ public class RoomManagementPanel extends javax.swing.JPanel {
             return new int[]{rows, cols};
         }
         return new int[]{bestRows, bestCols};
+    }
+
+    public static int parseSeatDimension(String raw, String fieldName, int min, int max) {
+        if (raw == null || raw.trim().isEmpty()) {
+            throw new IllegalArgumentException("Vui lòng nhập " + fieldName + "!");
+        }
+        int value;
+        try {
+            value = Integer.parseInt(raw.trim());
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(fieldName + " phải là số nguyên hợp lệ!");
+        }
+        if (value <= 0) {
+            throw new IllegalArgumentException(fieldName + " phải lớn hơn 0 (không được âm hoặc bằng 0)!");
+        }
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(fieldName + " phải nằm trong khoảng " + min + " đến " + max + "!");
+        }
+        return value;
+    }
+
+    private String getSpinnerText(JSpinner spinner) {
+        if (spinner.getEditor() instanceof JSpinner.DefaultEditor editor) {
+            return editor.getTextField().getText();
+        }
+        return String.valueOf(spinner.getValue());
     }
 
     private void updateTotalSeats() {
@@ -379,8 +417,10 @@ public class RoomManagementPanel extends javax.swing.JPanel {
             return;
         }
         try {
-            int rows = (Integer) spnSoHang.getValue();
-            int cols = (Integer) spnSoCot.getValue();
+            int rows = parseSeatDimension(getSpinnerText(spnSoHang), "Số hàng ghế", 1, 20);
+            int cols = parseSeatDimension(getSpinnerText(spnSoCot), "Số ghế/hàng", 1, 25);
+            spnSoHang.setValue(Math.max(3, rows));
+            spnSoCot.setValue(Math.max(4, cols));
             Room room = new Room(0, tenPhong, rows * cols);
             roomDAO.insertWithSeats(room, rows, cols);
             loadRooms(txtTimKiem.getText().trim());
@@ -389,6 +429,8 @@ public class RoomManagementPanel extends javax.swing.JPanel {
                     this,
                     "Đã thêm phòng chiếu (ID: " + room.getRoomId() + ") và tự động tạo " + (rows * cols) + " ghế!"
             );
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể thêm phòng", JOptionPane.WARNING_MESSAGE);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Thêm phòng thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
         }
@@ -407,15 +449,17 @@ public class RoomManagementPanel extends javax.swing.JPanel {
         }
         try {
             int roomId = Integer.parseInt(idText);
-            int rows = (Integer) spnSoHang.getValue();
-            int cols = (Integer) spnSoCot.getValue();
+            int rows = parseSeatDimension(getSpinnerText(spnSoHang), "Số hàng ghế", 1, 20);
+            int cols = parseSeatDimension(getSpinnerText(spnSoCot), "Số ghế/hàng", 1, 25);
             Room room = new Room(roomId, tenPhong, rows * cols);
-            if (roomDAO.update(room)) {
+            if (roomDAO.updateWithSeats(room, rows, cols)) {
                 loadRooms(txtTimKiem.getText().trim());
                 JOptionPane.showMessageDialog(this, "Cập nhật phòng chiếu thành công!");
             } else {
                 JOptionPane.showMessageDialog(this, "Không tìm thấy phòng để cập nhật!", "Thông báo", JOptionPane.WARNING_MESSAGE);
             }
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            JOptionPane.showMessageDialog(this, ex.getMessage(), "Không thể cập nhật phòng", JOptionPane.WARNING_MESSAGE);
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Cập nhật phòng thất bại:\n" + ex.getMessage(), "Lỗi SQL Server", JOptionPane.ERROR_MESSAGE);
         }
@@ -452,7 +496,7 @@ public class RoomManagementPanel extends javax.swing.JPanel {
     }//GEN-LAST:event_btnLamMoiActionPerformed
 
     public static void main(String[] args) {
-        com.formdev.flatlaf.FlatLightLaf.setup();
+        ThemeConfig.apply();
         javax.swing.SwingUtilities.invokeLater(() -> {
             javax.swing.JFrame frame = new javax.swing.JFrame("Quản lý Phòng chiếu");
             frame.setDefaultCloseOperation(javax.swing.JFrame.EXIT_ON_CLOSE);

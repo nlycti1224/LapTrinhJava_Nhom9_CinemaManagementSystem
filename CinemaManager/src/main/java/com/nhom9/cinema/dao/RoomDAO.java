@@ -71,17 +71,28 @@ public class RoomDAO {
     }
 
     public int insert(Room room) throws Exception {
+        if (room == null) {
+            throw new IllegalArgumentException("Dữ liệu phòng chiếu không hợp lệ!");
+        }
+        String roomName = validateRoomName(room.getRoomName());
+        if (room.getTotalSeats() <= 0) {
+            throw new IllegalArgumentException("Tổng số ghế phải lớn hơn 0!");
+        }
+        room.setRoomName(roomName);
+
         String sql = "INSERT INTO dbo.Rooms (RoomName, TotalSeats) VALUES (?, ?)";
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
-            ps.setNString(1, room.getRoomName());
-            ps.setInt(2, room.getTotalSeats());
-            ps.executeUpdate();
-            try (ResultSet keys = ps.getGeneratedKeys()) {
-                if (keys.next()) {
-                    int generatedId = keys.getInt(1);
-                    room.setRoomId(generatedId);
-                    return generatedId;
+        try (Connection conn = DBConnection.getConnection()) {
+            ensureUniqueRoomName(conn, roomName, -1);
+            try (PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
+                ps.setNString(1, roomName);
+                ps.setInt(2, room.getTotalSeats());
+                ps.executeUpdate();
+                try (ResultSet keys = ps.getGeneratedKeys()) {
+                    if (keys.next()) {
+                        int generatedId = keys.getInt(1);
+                        room.setRoomId(generatedId);
+                        return generatedId;
+                    }
                 }
             }
         }
@@ -93,21 +104,24 @@ public class RoomDAO {
      * 2 hàng cuối là ghế VIP (phụ thu 20.000đ), các hàng trước là ghế Thường (phụ thu 0đ).
      */
     public int insertWithSeats(Room room, int rows, int cols) throws Exception {
-        if (rows <= 0 || cols <= 0) {
-            throw new IllegalArgumentException("Số hàng và số ghế/hàng phải lớn hơn 0!");
+        if (room == null) {
+            throw new IllegalArgumentException("Dữ liệu phòng chiếu không hợp lệ!");
         }
+        String roomName = validateRoomName(room.getRoomName());
+        validateSeatGrid(rows, cols);
         int totalSeats = rows * cols;
+        room.setRoomName(roomName);
         room.setTotalSeats(totalSeats);
 
         String insertRoomSql = "INSERT INTO dbo.Rooms (RoomName, TotalSeats) VALUES (?, ?)";
-        String insertSeatSql = "INSERT INTO dbo.Seats (RoomID, SeatCode, SeatType, ExtraPrice) VALUES (?, ?, ?, ?)";
 
         try (Connection conn = DBConnection.getConnection()) {
+            ensureUniqueRoomName(conn, roomName, -1);
             conn.setAutoCommit(false);
             try {
                 int roomId = -1;
                 try (PreparedStatement roomPs = conn.prepareStatement(insertRoomSql, Statement.RETURN_GENERATED_KEYS)) {
-                    roomPs.setNString(1, room.getRoomName());
+                    roomPs.setNString(1, roomName);
                     roomPs.setInt(2, totalSeats);
                     roomPs.executeUpdate();
                     try (ResultSet keys = roomPs.getGeneratedKeys()) {
@@ -120,26 +134,7 @@ public class RoomDAO {
                     throw new SQLException("Không thể lấy RoomID vừa tạo.");
                 }
 
-                int vipStartRow = Math.max(0, rows - 2);
-                BigDecimal vipExtra = new BigDecimal("20000");
-                BigDecimal regularExtra = BigDecimal.ZERO;
-
-                try (PreparedStatement seatPs = conn.prepareStatement(insertSeatSql)) {
-                    for (int r = 0; r < rows; r++) {
-                        char rowChar = (char) ('A' + r);
-                        boolean isVip = r >= vipStartRow;
-                        String seatType = isVip ? "VIP" : "Thường";
-                        BigDecimal extraPrice = isVip ? vipExtra : regularExtra;
-                        for (int c = 1; c <= cols; c++) {
-                            seatPs.setInt(1, roomId);
-                            seatPs.setNString(2, String.valueOf(rowChar) + c);
-                            seatPs.setNString(3, seatType);
-                            seatPs.setBigDecimal(4, extraPrice);
-                            seatPs.addBatch();
-                        }
-                    }
-                    seatPs.executeBatch();
-                }
+                insertSeatsForRoom(conn, roomId, rows, cols);
 
                 conn.commit();
                 room.setRoomId(roomId);
@@ -154,27 +149,120 @@ public class RoomDAO {
     }
 
     public boolean update(Room room) throws Exception {
+        if (room == null) {
+            throw new IllegalArgumentException("Dữ liệu phòng chiếu không hợp lệ!");
+        }
+        if (room.getRoomId() <= 0) {
+            throw new IllegalArgumentException("Mã phòng chiếu không hợp lệ!");
+        }
+        String roomName = validateRoomName(room.getRoomName());
+        if (room.getTotalSeats() <= 0) {
+            throw new IllegalArgumentException("Tổng số ghế phải lớn hơn 0!");
+        }
+        room.setRoomName(roomName);
+
         String sql = "UPDATE dbo.Rooms SET RoomName = ?, TotalSeats = ? WHERE RoomID = ?";
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            ps.setNString(1, room.getRoomName());
-            ps.setInt(2, room.getTotalSeats());
-            ps.setInt(3, room.getRoomId());
-            return ps.executeUpdate() > 0;
+        try (Connection conn = DBConnection.getConnection()) {
+            ensureUniqueRoomName(conn, roomName, room.getRoomId());
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                ps.setNString(1, roomName);
+                ps.setInt(2, room.getTotalSeats());
+                ps.setInt(3, room.getRoomId());
+                return ps.executeUpdate() > 0;
+            }
+        }
+    }
+
+    /**
+     * Cập nhật phòng chiếu và đồng bộ lại sơ đồ ghế khi đổi số ghế (chỉ cho phép đổi số ghế nếu
+     * phòng chưa có suất chiếu hoặc vé liên kết).
+     */
+    public boolean updateWithSeats(Room room, int rows, int cols) throws Exception {
+        if (room == null) {
+            throw new IllegalArgumentException("Dữ liệu phòng chiếu không hợp lệ!");
+        }
+        if (room.getRoomId() <= 0) {
+            throw new IllegalArgumentException("Mã phòng chiếu không hợp lệ!");
+        }
+        String roomName = validateRoomName(room.getRoomName());
+        validateSeatGrid(rows, cols);
+        int newTotalSeats = rows * cols;
+        room.setRoomName(roomName);
+        room.setTotalSeats(newTotalSeats);
+
+        String selectSql = "SELECT TotalSeats FROM dbo.Rooms WHERE RoomID = ?";
+        String updateSql = "UPDATE dbo.Rooms SET RoomName = ?, TotalSeats = ? WHERE RoomID = ?";
+        String deleteSeatsSql = "DELETE FROM dbo.Seats WHERE RoomID = ?";
+
+        try (Connection conn = DBConnection.getConnection()) {
+            ensureUniqueRoomName(conn, roomName, room.getRoomId());
+            conn.setAutoCommit(false);
+            try {
+                int currentTotalSeats;
+                try (PreparedStatement selPs = conn.prepareStatement(selectSql)) {
+                    selPs.setInt(1, room.getRoomId());
+                    try (ResultSet rs = selPs.executeQuery()) {
+                        if (!rs.next()) {
+                            conn.rollback();
+                            return false;
+                        }
+                        currentTotalSeats = rs.getInt("TotalSeats");
+                    }
+                }
+
+                if (newTotalSeats != currentTotalSeats) {
+                    if (hasLinkedShowtimesOrTickets(conn, room.getRoomId())) {
+                        throw new IllegalStateException(
+                                "Không thể thay đổi số lượng ghế vì phòng đã có suất chiếu hoặc vé liên kết! Bạn chỉ có thể đổi tên phòng."
+                        );
+                    }
+                    try (PreparedStatement delPs = conn.prepareStatement(deleteSeatsSql)) {
+                        delPs.setInt(1, room.getRoomId());
+                        delPs.executeUpdate();
+                    }
+                    insertSeatsForRoom(conn, room.getRoomId(), rows, cols);
+                }
+
+                int affected;
+                try (PreparedStatement updPs = conn.prepareStatement(updateSql)) {
+                    updPs.setNString(1, roomName);
+                    updPs.setInt(2, newTotalSeats);
+                    updPs.setInt(3, room.getRoomId());
+                    affected = updPs.executeUpdate();
+                }
+
+                conn.commit();
+                return affected > 0;
+            } catch (Exception ex) {
+                conn.rollback();
+                throw ex;
+            } finally {
+                conn.setAutoCommit(true);
+            }
         }
     }
 
     public boolean delete(int roomId) throws Exception {
-        String checkSql = "SELECT COUNT(*) FROM dbo.Showtimes WHERE RoomID = ?";
+        String checkShowtimesSql = "SELECT COUNT(*) FROM dbo.Showtimes WHERE RoomID = ?";
+        String checkTicketsSql =
+                "SELECT COUNT(*) FROM dbo.Tickets t JOIN dbo.Seats s ON t.SeatID = s.SeatID WHERE s.RoomID = ?";
         String deleteSeatsSql = "DELETE FROM dbo.Seats WHERE RoomID = ?";
         String deleteRoomSql = "DELETE FROM dbo.Rooms WHERE RoomID = ?";
 
         try (Connection conn = DBConnection.getConnection()) {
-            try (PreparedStatement checkPs = conn.prepareStatement(checkSql)) {
+            try (PreparedStatement checkPs = conn.prepareStatement(checkShowtimesSql)) {
                 checkPs.setInt(1, roomId);
                 try (ResultSet rs = checkPs.executeQuery()) {
                     if (rs.next() && rs.getInt(1) > 0) {
                         throw new IllegalStateException("Không thể xóa phòng vì đang có suất chiếu liên kết!");
+                    }
+                }
+            }
+            try (PreparedStatement checkTicketPs = conn.prepareStatement(checkTicketsSql)) {
+                checkTicketPs.setInt(1, roomId);
+                try (ResultSet rs = checkTicketPs.executeQuery()) {
+                    if (rs.next() && rs.getInt(1) > 0) {
+                        throw new IllegalStateException("Không thể xóa phòng vì đang có vé liên kết!");
                     }
                 }
             }
@@ -198,6 +286,85 @@ public class RoomDAO {
             } finally {
                 conn.setAutoCommit(true);
             }
+        }
+    }
+
+    private String validateRoomName(String rawName) {
+        String roomName = rawName == null ? "" : rawName.trim();
+        if (roomName.isEmpty()) {
+            throw new IllegalArgumentException("Tên phòng chiếu không được để trống!");
+        }
+        if (roomName.length() > 50) {
+            throw new IllegalArgumentException("Tên phòng chiếu tối đa 50 ký tự!");
+        }
+        return roomName;
+    }
+
+    private void validateSeatGrid(int rows, int cols) {
+        if (rows <= 0 || cols <= 0) {
+            throw new IllegalArgumentException("Số hàng và số ghế/hàng phải lớn hơn 0!");
+        }
+        if (rows > 26) {
+            throw new IllegalArgumentException("Số hàng ghế tối đa 26 (A-Z)!");
+        }
+        if (cols > 50) {
+            throw new IllegalArgumentException("Số ghế/hàng tối đa 50!");
+        }
+    }
+
+    private void ensureUniqueRoomName(Connection conn, String roomName, int excludeRoomId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM dbo.Rooms WHERE LOWER(LTRIM(RTRIM(RoomName))) = LOWER(?) AND RoomID <> ?";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setNString(1, roomName);
+            ps.setInt(2, excludeRoomId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getInt(1) > 0) {
+                    throw new IllegalStateException("Tên phòng chiếu đã tồn tại! Vui lòng đặt tên khác.");
+                }
+            }
+        }
+    }
+
+    private boolean hasLinkedShowtimesOrTickets(Connection conn, int roomId) throws SQLException {
+        String showtimeSql = "SELECT COUNT(*) FROM dbo.Showtimes WHERE RoomID = ?";
+        try (PreparedStatement ps = conn.prepareStatement(showtimeSql)) {
+            ps.setInt(1, roomId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getInt(1) > 0) {
+                    return true;
+                }
+            }
+        }
+        String ticketSql = "SELECT COUNT(*) FROM dbo.Tickets t JOIN dbo.Seats s ON t.SeatID = s.SeatID WHERE s.RoomID = ?";
+        try (PreparedStatement ps = conn.prepareStatement(ticketSql)) {
+            ps.setInt(1, roomId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getInt(1) > 0;
+            }
+        }
+    }
+
+    private void insertSeatsForRoom(Connection conn, int roomId, int rows, int cols) throws SQLException {
+        String insertSeatSql = "INSERT INTO dbo.Seats (RoomID, SeatCode, SeatType, ExtraPrice) VALUES (?, ?, ?, ?)";
+        int vipStartRow = Math.max(0, rows - 2);
+        BigDecimal vipExtra = new BigDecimal("20000");
+        BigDecimal regularExtra = BigDecimal.ZERO;
+
+        try (PreparedStatement seatPs = conn.prepareStatement(insertSeatSql)) {
+            for (int r = 0; r < rows; r++) {
+                char rowChar = (char) ('A' + r);
+                boolean isVip = r >= vipStartRow;
+                String seatType = isVip ? "VIP" : "Thường";
+                BigDecimal extraPrice = isVip ? vipExtra : regularExtra;
+                for (int c = 1; c <= cols; c++) {
+                    seatPs.setInt(1, roomId);
+                    seatPs.setNString(2, String.valueOf(rowChar) + c);
+                    seatPs.setNString(3, seatType);
+                    seatPs.setBigDecimal(4, extraPrice);
+                    seatPs.addBatch();
+                }
+            }
+            seatPs.executeBatch();
         }
     }
 
