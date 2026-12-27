@@ -96,6 +96,7 @@ public class TicketBookingPanel extends JPanel {
     private int currentUserId = 1;
     private Customer currentCustomer = null;
     private boolean isShowingReceipt = false;
+    private boolean isReloadingShowtimes = false;
 
     private JComboBox<Showtime> showtimeComboBox;
     private JButton refreshButton;
@@ -165,6 +166,7 @@ public class TicketBookingPanel extends JPanel {
         Showtime previouslySelected = (Showtime) showtimeComboBox.getSelectedItem();
         Integer previousId = (previouslySelected != null) ? previouslySelected.getShowtimeId() : null;
 
+        isReloadingShowtimes = true;
         try {
             List<Showtime> showtimes = showtimeDAO.getAll();
             showtimeComboBox.removeAllItems();
@@ -194,6 +196,8 @@ public class TicketBookingPanel extends JPanel {
             clearSeatGridWithMessage("Không thể kết nối SQL Server để tải suất chiếu.");
             invoiceArea.setText("Lỗi tải dữ liệu SQL Server:\n" + ex.getMessage());
             selectedSummaryLabel.setText("Lỗi kết nối CSDL");
+        } finally {
+            isReloadingShowtimes = false;
         }
     }
 
@@ -237,7 +241,7 @@ public class TicketBookingPanel extends JPanel {
         });
 
         showtimeComboBox.addActionListener(e -> {
-            if (showtimeComboBox.getSelectedItem() != null) {
+            if (!isReloadingShowtimes && showtimeComboBox.getSelectedItem() != null) {
                 isShowingReceipt = false;
                 loadSeatsForSelectedShowtime(true);
             }
