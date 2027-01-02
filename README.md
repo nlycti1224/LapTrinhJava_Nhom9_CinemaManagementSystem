@@ -1,31 +1,39 @@
-# Hệ thống Quản lý Rạp chiếu phim (CinemaManager) — Nhóm 9
+# Hệ thống Quản lý Rạp chiếu phim (CinemaManager) — Java Nhóm 9
 
-Project Java Swing (Maven + NetBeans) sử dụng giao diện **FlatLaf** và kết nối **SQL Server (JDBC)** theo mô hình **MVC**.
+Ứng dụng desktop Java Swing (Maven + NetBeans) sử dụng giao diện **FlatLaf** (`ThemeConfig`) và kết nối **Microsoft SQL Server (JDBC)** theo kiến trúc **MVC / DAO**.
 
-## Cấu trúc thư mục (`CinemaManager/`)
+## 1. Các phân hệ đã hoàn thiện (6/6)
 
-```text
-CinemaManager/
-├── pom.xml                                        # Khai báo thư viện FlatLaf & mssql-jdbc, cấu hình JDK 17
-└── src/main/java/com/nhom9/cinema/
-    ├── model/                                     # Các lớp Entity: User, Movie, Room, Seat, Showtime, Ticket, Customer (JV-06)
-    ├── dao/                                       # Các lớp DAO truy vấn SQL Server (JV-07..10)
-    ├── util/                                      # DBConnection.java & tiện ích dùng chung (JV-06)
-    └── ui/
-        └── MainFrame.java                         # Cửa sổ chính: Sidebar + CardLayout (JV-01)
-```
+| Phân hệ | Giao diện (`ui/`) | Nghiệp vụ (`dao/`) |
+|---|---|---|
+| Đăng nhập & Phân quyền RBAC | `LoginFrame.java`, `MainFrame.java` | `UserDAO` |
+| Quản lý Phim | `MovieManagementPanel.java` | `MovieDAO` |
+| Quản lý Phòng chiếu & Ghế | `RoomManagementPanel.java` | `RoomDAO`, `SeatDAO` |
+| Quản lý Suất chiếu | `ShowtimeManagementPanel.java` | `ShowtimeDAO` |
+| Bán vé & Sơ đồ chọn ghế | `TicketBookingPanel.java` | `TicketDAO`, `SeatDAO` |
+| Khách hàng & Thống kê doanh thu | `CustomerPanel.java`, `ReportPanel.java` | `CustomerDAO`, `ReportDAO` |
 
-## Cách mở & chạy trên NetBeans
+## 2. Khởi tạo CSDL SQL Server (`CinemaDB`)
 
-1. Mở **Apache NetBeans** → **File → Open Project...** → chọn thư mục `CinemaManager`.
-2. Chuột phải vào project **CinemaManager** → **Clean and Build** (Maven tự tải `flatlaf` và `mssql-jdbc`).
-3. Chuột phải vào `com.nhom9.cinema.ui.MainFrame` → **Run File** (`Shift + F6`).
+- Chạy **1 file duy nhất**: `database/cinema_full_final.sql` trong SSMS hoặc `sqlcmd` (chi tiết xem thêm tại `README_SQL.md`).
+- Dữ liệu mẫu: `2` tài khoản, `8` phim, `3` phòng chiếu, `75` ghế, `10` suất chiếu, `10` khách hàng, `15` vé đã bán.
 
-## Quy ước ghép màn hình cho các thành viên
+Tài khoản đăng nhập mặc định:
+- **Admin:** `admin` / `123456` *(toàn quyền cả 6 phân hệ)*
+- **Nhân viên bán vé (Staff):** `staff` / `123456` *(chỉ mở Bán vé & Ghế, Khách hàng)*
 
-- Mỗi phân hệ (`JV-03`, `JV-04`, `JV-05`) thiết kế màn hình dưới dạng `JPanel` trong package `com.nhom9.cinema.ui`.
-- Khi tích hợp vào `MainFrame`, gọi:
-  - `mainFrame.registerPanel(MainFrame.CARD_MOVIES, panel)`
-  - `mainFrame.registerPanel(MainFrame.CARD_TICKETING, panel)`
-  - `mainFrame.registerPanel(MainFrame.CARD_CUSTOMERS, panel)`
-  - `mainFrame.registerPanel(MainFrame.CARD_REPORTS, panel)`
+## 3. Cấu hình kết nối & Chạy ứng dụng
+
+1. Bật **TCP/IP** cổng `1433` trong *SQL Server Configuration Manager* và khởi động lại dịch vụ SQL Server.
+2. Kiểm tra `USER` / `PASS` (mặc định `sa` / `123456`) trong `CinemaManager/src/main/java/com/nhom9/cinema/util/DBConnection.java`.
+3. Mở thư mục `CinemaManager` bằng **Apache NetBeans** (**JDK 17+**) → chuột phải project → **Clean and Build** → **Run** (tự khởi chạy từ `com.nhom9.cinema.ui.LoginFrame`).
+4. Hoặc chạy bằng dòng lệnh Maven trong `CinemaManager/`:
+   ```bash
+   mvn compile exec:java
+   ```
+
+## 4. Kiểm thử tự động & Báo cáo
+
+- `CinemaManager/src/test/java/com/nhom9/cinema/JV13ValidationAndFlowTest.java` — Validation & luồng nghiệp vụ Phim, Phòng, Suất chiếu (xem `docs/jv-13/test-report.md`).
+- `CinemaManager/src/test/java/com/nhom9/cinema/JV15CustomerAndReportTest.java` — Validation SĐT, ngày tháng & đối chiếu doanh thu (xem `docs/jv-15/test-report.md`).
+- Minh chứng giao diện: `CinemaManager/screenshots/` và `docs/jv-05/`.
